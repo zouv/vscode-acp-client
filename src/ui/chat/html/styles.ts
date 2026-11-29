@@ -361,6 +361,20 @@ export function styles(): string {
   /* [CUSTOM- 2026-11-22] 地址栏左侧的 Agent 品牌图标：与路径同一个按钮、同一行、无底色，
      读起来是一体（"Claude Code 在 D:\\…"），不额外占一格。 */
   .session-agent { display: inline-flex; align-items: center; flex: none; opacity: 0.85; }
+  /* [CUSTOM- 草稿页地址栏的 Agent 图标是**可点**的切换入口（会话开始后不可点）。
+     可点状态必须一眼看得出来：图标不降透明度、带一颗下拉三角、悬停有底色与描边。 */
+  .session-agent[data-agent-pick] {
+    cursor: pointer; opacity: 1; gap: 1px;
+    padding: 1px 3px 1px 2px; margin: -1px -3px -1px -2px;
+    border-radius: 4px; border: 1px solid transparent;
+  }
+  .session-agent[data-agent-pick]:hover {
+    background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+    border-color: var(--vscode-focusBorder, var(--vscode-panel-border));
+  }
+  .session-agent[data-agent-pick]:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+  .session-agent-caret { display: inline-flex; align-items: center; opacity: 0.8; }
+  .session-agent-caret svg { display: block; width: 10px; height: 10px; }
   .session-agent-icon svg { display: block; width: 13px; height: 13px; }
   .session-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .session-title:disabled .session-agent { display: none; }
@@ -949,7 +963,6 @@ export function styles(): string {
   .messages .tool-body,
   .messages .tool-seg-out,
   .messages .diff-body,
-  .messages .elic-preview,
   .messages .mermaid-chart,
   .messages .md pre,
   .messages .table-wrap { scrollbar-width: thin; }
@@ -1401,18 +1414,31 @@ export function styles(): string {
   .elic-option.static.picked .elic-option-label { font-weight: 600; }
   /* 非选项字段（文本 / 数字 / 布尔）的答案，以及自拟答案那一行。 */
   .elic-answer { font-size: 0.95em; }
-  /* [CUSTOM-231 选项预览：**就地展开在被选行下方**（不是 Claude 那种右侧分栏 —— 这个面板的
-     宽度就是侧栏宽度）。等宽 + white-space: pre：preview 里是 ASCII 框图，一个空格的宽度都得
-     留住，所以不换行、放不下就横向滚。缩进与自拟框对齐（22px）。 */
-  .elic-preview {
-    font-family: var(--vscode-editor-font-family, monospace);
-    font-size: 0.85em; line-height: 1.35;
-    white-space: pre; overflow: auto; max-height: 220px;
-    margin: 4px 0 2px 22px; padding: 6px 8px;
+  /* [CUSTOM-231 选项预览（对齐 Claude Code 的 AskUserQuestion）：只有「单选 + 至少一个选项
+     带 preview」才出现这个 pane；窄面板上下排（选项在上、预览在下），>=576px 左右排
+     （2fr 选项 / 3fr 预览，与 Claude Code 的断点一致）。preview 里是 ASCII 框图，
+     等宽 + pre 保留每个空格，放不下就横向滚。 */
+  .elic-split { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .elic-preview-pane {
+    display: flex; flex-direction: column; gap: 4px; min-width: 0;
+    padding: 6px 8px; border: 1px solid var(--vscode-panel-border); border-radius: 4px;
     background: var(--vscode-textCodeBlock-background);
-    border: 1px solid var(--vscode-panel-border); border-radius: 4px;
+    max-height: 35vh; overflow: auto;
   }
-  .elic-preview[hidden] { display: none; }
+  .elic-preview-caption { font-size: 0.82em; color: var(--vscode-descriptionForeground); }
+  .elic-preview-body {
+    font-family: var(--vscode-editor-font-family, monospace);
+    font-size: 0.85em; line-height: 1.35; white-space: pre; overflow-x: auto;
+  }
+  .elic-preview-body.empty {
+    white-space: normal; font-style: italic; color: var(--vscode-descriptionForeground);
+  }
+  @media (min-width: 576px) {
+    .elic-split {
+      display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+      column-gap: 12px; align-items: start;
+    }
+  }
 
   /* --- [CUSTOM- 记录里的"待回答"条 --------------------------- */
   /* [CUSTOM- 权限的记录行与它逐条同构（同一个形状、同一份样式），
@@ -2907,6 +2933,23 @@ export function styles(): string {
   .picker[data-category="mode"] .picker-menu { left: auto; right: 0; }
   .picker-title { padding: 5px 8px 3px; font-size: 0.82em; color: var(--vscode-descriptionForeground); }
   .picker-group { padding: 3px 8px 1px; font-size: 0.82em; color: var(--vscode-descriptionForeground); }
+  /* [CUSTOM- 提供商分组下的一句说明（不可选的组 / 还没配模型）。 */
+  .picker-note { padding: 2px 12px 6px; font-size: 0.82em; font-style: italic; color: var(--vscode-descriptionForeground); }
+  /* [CUSTOM- 模型菜单的提供商分段：带分隔线 + 名称 + 协议标签，行再缩进，
+     这样"哪几个模型属于哪一家"一眼可辨（之前是平铺的一个长列表）。 */
+  .picker-group.provider-group {
+    display: flex; align-items: baseline; gap: 6px;
+    margin-top: 4px; padding: 6px 8px 3px;
+    border-top: 1px solid var(--vscode-menu-separatorBackground, var(--vscode-panel-border));
+    color: var(--vscode-foreground); font-weight: 600;
+  }
+  .picker-group.provider-group:first-child { margin-top: 0; border-top: none; }
+  .picker-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .picker-group-tag {
+    flex: none; font-weight: 400; font-size: 0.9em; letter-spacing: 0.04em;
+    text-transform: uppercase; color: var(--vscode-descriptionForeground);
+  }
+  .picker-item.provider-item { padding-left: 18px; }
   /* [CUSTOM- 选项行是「名称 + 说明」两行（2026-10-27，参考 Claude Code 的 Modes / Model 菜单）：
      名称正常字号、说明小号次要色；选中项右侧一枚对勾。flex 布局让长说明自然折行。 */
   .picker-item {
@@ -3580,12 +3623,50 @@ export function styles(): string {
     color: var(--vscode-editorWarning-foreground, var(--vscode-errorForeground));
   }
   .settings-model-status.error { color: var(--vscode-errorForeground); }
+  /* [CUSTOM- 写成功但有条目被宿主丢弃时的说明（不阻塞继续编辑）。 */
+  .settings-model-status.warn { color: var(--vscode-editorWarning-foreground, var(--vscode-descriptionForeground)); }
   .settings-model-status-actions { display: flex; gap: 10px; margin-top: 4px; flex-wrap: wrap; }
   /* 排序播报只给屏幕阅读器；视觉上不占位。 */
   .settings-model-announce {
     position: absolute; width: 1px; height: 1px; overflow: hidden;
     clip: rect(0 0 0 0); white-space: nowrap;
   }
+  /* [CUSTOM- 提供商分组编辑器：一卡一家（名称/协议/Base URL/key 状态 + 自己的模型表）。 */
+  .settings-providers {
+    display: flex; flex-direction: column; gap: 10px;
+    flex: 0 1 auto; min-height: 0; overflow-y: auto;
+  }
+  .settings-provider-card {
+    display: flex; flex-direction: column; gap: 8px; padding: 10px;
+    border: 1px solid var(--vscode-panel-border); border-radius: 6px;
+  }
+  .settings-provider-head { display: flex; align-items: center; gap: 8px; }
+  .settings-provider-head .settings-provider-name {
+    flex: 1 1 auto; font-weight: 600; color: inherit;
+    background: transparent; border: 1px solid transparent; padding: 2px 4px;
+  }
+  .settings-provider-head .settings-provider-name:focus {
+    background: var(--vscode-input-background); border-color: var(--vscode-input-border, var(--vscode-panel-border));
+  }
+  .settings-provider-fields {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px;
+  }
+  .settings-provider-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .settings-provider-field-label { font-size: 0.8em; color: var(--vscode-descriptionForeground); }
+  .settings-provider-field .settings-text-input, .settings-provider-field .settings-select { width: 100%; }
+  /* [CUSTOM- API key 框的"显示明文"眼睛：贴在输入框右端，不挡输入。 */
+  .settings-secret { position: relative; display: flex; align-items: center; }
+  .settings-secret .settings-text-input { flex: 1 1 auto; padding-right: 24px; }
+  .settings-secret-toggle {
+    position: absolute; right: 2px; display: inline-flex; align-items: center; justify-content: center;
+    width: 20px; height: 20px; padding: 0; border: none; border-radius: 3px;
+    background: transparent; color: inherit; opacity: 0.65; cursor: pointer;
+  }
+  .settings-secret-toggle:hover { opacity: 1; background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground)); }
+  .settings-secret-toggle.on { opacity: 1; color: var(--vscode-focusBorder); }
+  .settings-secret-icon svg { display: block; width: 13px; height: 13px; }
+  .settings-provider-hint { font-size: 0.8em; color: var(--vscode-editorWarning-foreground, var(--vscode-descriptionForeground)); }
+  .settings-provider-add { align-self: flex-start; }
   .settings-model-add { align-self: flex-end; }
   .settings-model-remove {
     padding: 2px 6px; border: none; border-radius: 3px; cursor: pointer;

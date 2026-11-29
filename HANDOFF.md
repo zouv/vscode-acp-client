@@ -6,12 +6,27 @@
 
 ## 状态快照
 
-- **最近更新**：2026-11-27
-- **整体状态**：**v1.19.3 已发布**（GitHub Release 附 `vscode-acp-client-1.19.3.vsix`）：聊天面板固定功能键 F2/F3/F4、流式输出不再关闭右键菜单/浮层、移除标题栏 New Conversation / Attach File 两个按钮。真机验收尚未执行（见「当前任务」）。
+- **最近更新**：2026-11-29
+- **整体状态**：v1.19.3 已发布；**未发版的「提供商分组」已实现**（`vac.modelProviders`，Claude + Codex），自动验证全绿，**真实 agent 联调未做**（见「当前任务」）。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-11-27）：`npm run typecheck` / `npm run lint` ✅；`npm run test:unit` **427 / 49 文件** ✅；真实宿主 **859 passing / 0 failing** ✅（新增 5 条：F2 重命名、F2/F3/F4 分发、记录区滚动不关菜单/浮层、F3 搜索条关闭时让位）；`node scripts/check-webview-client.mjs` ✅；`npm run vsix` 产出 `release/vscode-acp-client-1.19.3.vsix`（1.12 MB，sha256 `1e8742e2…ad085b`）。
+- **最后验证状态**（2026-11-29）：`npm run lint` / `npm run typecheck` ✅；`npm run test:unit` **477 / 51 文件** ✅；`npm test`（真实宿主）**867 passing / 0 failing** ✅；`node scripts/check-webview-client.mjs` ✅；`sh check-docs.sh` ✅。
 
 ## 当前任务（In Progress）
+
+- **提供商分组（`vac.modelProviders`）真机联调 + 发布**（实现与自动验证已完成，未发版）：
+  - 位置：`config/ModelProviders.ts`、`agents/ProviderRouting.ts`、`config/AgentConfig.ts`（派生名解析）、`core/SessionManager.metaFor` / `routeSessionAgent`、`ChatPanelHost.handleSetProviderList` / `providerChoicesFor`、`settingsPanel.openProviderEditor`、`client/modelOrder.*ProviderModel`。
+  - 已修（2026-11-29，待真机复验）：Done / 关闭卡在 Saving（`canonicalJson` 比较 + 宿主归一化后按回执重画）；刚配好的提供商在草稿页菜单看不到（保存后广播 `draftOptionsChanged`；不适用/无模型的提供商改为列出并附说明）；编辑器不再丢掉手写的 `headers` / `env`；`vac.modelProviders` 改为**只认** `~/.vac/config.json`（`GLOBAL_ONLY_SETTING_KEYS`），工作区/用户层同名值被忽略。
+  - 待验证 0（回归）：Model providers 编辑 → Done 应立刻关闭子面板；打开草稿页 → 模型菜单出现该提供商分组；配一个 `openai` 提供商应看到"only available to Codex agents"说明；模型菜单里各提供商应为分段（名称 + 协议标签 + 分隔线，行缩进）。
+  - 待验证 0f（2026-11-29 新改动，表单预览对齐 Claude Code）：让 agent 发一个带选项 preview 的 AskUserQuestion，窄面板应为上下排、宽面板（≥576px）左右排；悬停/键盘切换选项时预览跟着换；多选不出现预览面板。
+  - 待验证 0e（2026-11-29 新增）：同一供应商填 Anthropic + OpenAI 两个端点后，Claude 与 Codex 各开一条会话，确认两者都真的走对 URL（打开 `vac.logTraffic` 看 `_meta.claudeCode.options` 与进程启动 env）。
+  - 待验证 0d（2026-11-29 新改动）：同一 id 的 anthropic / openai 两份配置都能保存（旧数据里被丢的那份要重新加）；提供商会话的模型按钮始终显示 "(供应商) 模型名"。
+  - 待验证 0c（2026-11-29 新改动）：Model providers 里连续 Add provider / Add model、边输入边看是否还会闪一下或被覆盖（不应再重建卡片；非法条目只在下方提示）；API key 的眼睛可切明文；模型按钮显示 "(供应商) 模型名"；提供商会话的模型菜单有该提供商一段（不再空白）。
+  - 待验证 0b（2026-11-29 新改动）：草稿页点地址栏左侧 Agent 图标 → 弹出列表可切换（只影响该草稿，不写全局默认）；切换后模型/命令候选与历史抽屉都跟着换 agent；会话页该图标不可点、悬停写明"fixed for this session"；草稿页与 Codex 会话并存时打开历史抽屉，列表与图标都应是地址栏那个 agent 的（不再串台）。
+  - 待验证 1（Claude）：设置面板 Advanced → Model providers 加一个 anthropic 提供商（baseUrl + key + 模型），草稿页模型菜单出现该分组，选中后建会话；确认请求真走该 baseUrl（`vac.logTraffic` 打开看 `_meta.claudeCode.options`）；重启后从历史重开该会话仍走同一提供商。
+  - 待验证 2（Codex）：加一个 openai 提供商，建会话确认起了**独立进程**（日志 `Spawning agent "Codex CLI@<id>"`）、会话可恢复、默认 Codex 会话不受影响。
+  - 待验证 3：删掉还被历史引用的提供商后，打开旧会话应退回基础 agent（不崩）。
+  - 已知风险：Claude 若本机未登录且只用第三方提供商，`initialize` 阶段的登录检查是否放行未实测（`ANTHROPIC_AUTH_TOKEN` 已给占位值）；Codex 只支持 Responses 协议。
+  - 完成后：`CHANGELOG [未发布]` 归入版本号 → 清 HANDOFF 这一段。
 
 - **v1.19.3 真机验收（实现、自动验证与发布均已完成）**：
   1. **流式输出不再关浮层**：`html/client/dom.ts` 新增 `isTranscriptScroll`，`contextMenu.ts` / `popover.ts` / `tabs.ts`（默认 Agent 菜单）的 document `scroll` 监听忽略来自记录区（含工具卡内层）的自动追尾滚动；其他滚动 / 点击 / resize 仍关闭。
@@ -32,7 +47,7 @@
 
 ## 下一步（Next Steps）
 
-1. `npm run dev:host` 验收 v1.19.3：流式输出时页签右键菜单 / 改名浮层保持打开；F2/F3/F4 开/关；搜索条打开时 F3 行为；空态 F4 无反应；标题栏两个按钮已消失。
+1. `npm run dev:host` 先跑一遍 `npm test`（真实宿主），再按「当前任务」里提供商分组的 3 条联调；顺带验收 v1.19.3：流式输出时页签右键菜单 / 改名浮层保持打开；F2/F3/F4 开/关；搜索条打开时 F3 行为；空态 F4 无反应；标题栏两个按钮已消失。
 2. 按「当前任务」里 v1.19.x 四条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
 3. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
 

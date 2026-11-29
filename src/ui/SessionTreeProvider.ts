@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import type { SessionInfo as ProtocolSessionInfo } from '@agentclientprotocol/sdk';
 
-import { getAgentKind, getAgentNames } from '../config/AgentConfig';
+import { baseAgentName, getAgentConfig, getAgentKind, getAgentNames } from '../config/AgentConfig';
 import type { SessionHistoryStore, PersistedSessionEntry } from '../core/SessionHistoryStore';
 import type { AgentCapabilitySummary, SessionManager } from '../core/SessionManager';
 import { log, logError } from '../utils/Logger';
@@ -199,10 +199,14 @@ export class SessionTreeProvider implements vscode.TreeDataProvider<TreeNode>, v
     const list = state.agentSessions ?? [];
     if (list.length === 0 && !state.nextCursor) { return [new InfoTreeItem('empty', name, '(no previous sessions)')]; }
     const activeId = this.sessions.getActiveSessionId();
-    const items: TreeNode[] = list.map(s => new SessionTreeItem(
-      name, s.sessionId, s.title?.trim() || shortId(s.sessionId), s.sessionId === activeId,
-      relativeTime(s.updatedAt), tooltipFor(name, s.sessionId, s.cwd, s.updatedAt, 'agent'), 'agent',
-    ));
+    const items: TreeNode[] = list.map(s => {
+      // [CUSTOM- Reopening a row must go back to the connection it was created on.
+      const connection = this.sessions.routeSessionAgent(name, s.sessionId);
+      return new SessionTreeItem(
+        connection, s.sessionId, s.title?.trim() || shortId(s.sessionId), s.sessionId === activeId,
+        relativeTime(s.updatedAt), tooltipFor(connection, s.sessionId, s.cwd, s.updatedAt, 'agent'), 'agent',
+      );
+    });
     if (state.nextCursor) {
       items.push(new InfoTreeItem('load-more', name, 'Load more…', undefined, {
         command: 'vac.loadMoreSessions', title: 'Load more sessions', arguments: [name],
@@ -248,11 +252,26 @@ export class SessionTreeProvider implements vscode.TreeDataProvider<TreeNode>, v
     }
   }
 
+  /**
+   * [CUSTOM- History rows of a configured agent AND of its provider connections
+   * (`<agent>@<providerId>`, see config/ModelProviders) — a session created through a
+   * provider belongs to the same tree node.
+   */
+  private historyEntries(name: string): PersistedSessionEntry[] {
+    if (!this.history) { return []; }
+    const names = [name, ...this.history.agentNames().filter(
+      other => other !== name && baseAgentName(other) === name && !!getAgentConfig(other),
+    )];
+    return names
+      .flatMap(other => this.history!.list(other, this.workspaceCwd()))
+      .sort((a, b) => (b.lastActiveAt || '').localeCompare(a.lastActiveAt || ''));
+  }
+
   private localSourced(name: string): TreeNode[] {
     if (!this.history) {
       return [new InfoTreeItem('unsupported', name, 'Session history unavailable', 'No workspace storage is wired up.')];
     }
-    const entries = this.history.list(name, this.workspaceCwd());
+    const entries = this.historyEntries(name);
     if (entries.length === 0) {
       return [new InfoTreeItem('empty', name, '(no previous sessions)', 'Sessions you start with this agent will appear here.')];
     }

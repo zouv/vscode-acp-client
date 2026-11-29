@@ -25,6 +25,7 @@ import { permissionViewClient } from '../ui/chat/html/client/permissionView';
 import { permissionDrawerClient } from '../ui/chat/html/client/permissionDrawer';
 // [CUSTOM- Form cards (ACP elicitation / AskUserQuestion).
 import { elicitationViewClient } from '../ui/chat/html/client/elicitationView';
+import { modelOrderClient } from '../ui/chat/html/client/modelOrder';
 import { composerClient } from '../ui/chat/html/client/composer';
 import { tabsClient } from '../ui/chat/html/client/tabs';
 // [CUSTOM- Times 开关的状态机（按会话记 + 默认值）。
@@ -416,7 +417,7 @@ function loadClient(
   // [CUSTOM- `sessionMenu` joined the list for its own suite: unlike
   // boot, its IIFE runs nothing at load time (init() is called by boot, and here by
   // the test), so loading it costs the record-layer tests nothing.
-  for (const source of [domClient, iconsClient, mermaidClient, linksClient, toolCallViewClient, transcriptViewClient, permissionViewClient, permissionDrawerClient, outlineClient, detailPaneClient, sessionMenuClient, directoryMenuClient, composerClient, tabsClient, timesClient, tailClient, autoExpandClient, shortcutsClient, settingsPanelClient, perfClient, stickyUserClient, elicitationViewClient, stateCardClient, contextMenuClient, popoverClient, agentMapClient, contextTipClient, findBarClient]) {
+  for (const source of [domClient, iconsClient, mermaidClient, linksClient, toolCallViewClient, transcriptViewClient, permissionViewClient, permissionDrawerClient, outlineClient, detailPaneClient, sessionMenuClient, directoryMenuClient, modelOrderClient, composerClient, tabsClient, timesClient, tailClient, autoExpandClient, shortcutsClient, settingsPanelClient, perfClient, stickyUserClient, elicitationViewClient, stateCardClient, contextMenuClient, popoverClient, agentMapClient, contextTipClient, findBarClient]) {
     new Function('window', 'document', source)(win, doc);
   }
   return { NS, metrics, doc, docListeners, jumps, timers, win };
@@ -3121,13 +3122,17 @@ suite('chat client logic: history picker filter (stub DOM)', () => {
    */
   function openedPicker(
     overrides: Record<string, unknown> = {},
-    opts: { tabCwd?: string | null; uiState?: Record<string, unknown> } = {},
+    opts: { tabCwd?: string | null; tabAgent?: string | null; uiState?: Record<string, unknown> } = {},
   ): { NS: Record<string, any>; docListeners: Record<string, Array<(e: any) => void>>; tree: ReturnType<typeof historyDrawer>; posted: Array<Record<string, any>>; pop: ReturnType<typeof popoverElements> } {
     const tree = historyDrawer();
     const pop = popoverElements();
     const { NS, docListeners } = loadClient({ ...tree.elements, popover: pop.root });
     NS.popover.install();
-    NS.tabs = { currentCwd: () => opts.tabCwd ?? null };
+    NS.tabs = {
+      currentCwd: () => opts.tabCwd ?? null,
+      // [CUSTOM- 地址栏显示的 agent（草稿页可能与宿主上次聚焦的会话不同）。
+      currentAgent: () => opts.tabAgent ?? null,
+    };
     if (opts.uiState) { NS.boot.recallUi = () => ({ ...opts.uiState }); }
     const posted: Array<Record<string, any>> = [];
     NS.bridge.post = (m: Record<string, any>) => { posted.push(m); };
@@ -3155,6 +3160,22 @@ suite('chat client logic: history picker filter (stub DOM)', () => {
     assert.ok(icon!.querySelector('svg'), 'the glyph comes from the shared icon set');
     assert.strictEqual(icon!.title, 'Agent: Codex CLI');
     assert.strictEqual(icon!.childNodes.length, 1, 'glyph only — the name stays in the tooltip');
+  });
+
+  // [CUSTOM- 历史抽屉必须按**地址栏显示的那个 agent** 去列：草稿页选了 Claude 却列出
+  // Codex 历史（图标也对不上）就是漏了这个字段时宿主回退到"上次聚焦的会话"造成的。
+  test('the picker asks for the agent the address bar shows', () => {
+    const { posted } = openedPicker({}, { tabAgent: 'Codex CLI' });
+    const ask = posted.find(message => message.type === 'listHistory');
+    assert.ok(ask, 'the drawer asks for the history');
+    assert.strictEqual(ask!.agentName, 'Codex CLI');
+  });
+
+  test('a picker with no known agent keeps the message as it was', () => {
+    const { posted } = openedPicker();
+    const ask = posted.find(message => message.type === 'listHistory');
+    assert.ok(ask);
+    assert.strictEqual('agentName' in ask!, false);
   });
 
   test('picking a directory keeps the list open and filters it', () => {
@@ -5626,39 +5647,77 @@ suite('chat client logic: form record + drawer (stub DOM, 60930-152)', () => {
     assert.deepStrictEqual(answers, ['typed', '7', 'Yes']);
   });
 
-  // [CUSTOM-231 选项预览：**就地展开在被选行下方**，同一时刻只有被选中的那一行露出来
-  // （多选则各自展开）。切换选择要把上一行的收回去 —— 否则点一圈下来满屏都是框图。
-  test('an option preview shows under the picked row, and only there (231)', () => {
-    const withPreview = {
-      ...SINGLE,
-      fields: [
-        {
-          name: 'question_0', kind: 'select', title: '基础方案',
-          options: [
-            { value: 'a', title: 'A', preview: 'n=1\n[ V ]' },
-            { value: 'b', title: 'B', preview: 'n=2\n[ VA ]' },
-          ],
-        },
-        { name: 'question_0_custom', kind: 'text', title: 'Other', customFor: 'question_0' },
-      ],
-    };
-    const { drawer } = mount([withPreview]);
+  // [CUSTOM-231 选项预览（对齐 Claude Code）：单选 + 至少一个选项带 preview 才有 pane；
+  // 内容是「高亮行」的 preview（默认第一项，悬停 / 键盘焦点切换），没有 preview 的行给一句说明。
+  const WITH_PREVIEW = {
+    ...SINGLE,
+    fields: [
+      {
+        name: 'question_0', kind: 'select', title: '基础方案',
+        options: [
+          { value: 'a', title: 'A', preview: 'n=1\n[ V ]' },
+          { value: 'b', title: 'B', preview: 'n=2\n[ VA ]' },
+        ],
+      },
+      { name: 'question_0_custom', kind: 'text', title: 'Other', customFor: 'question_0' },
+    ],
+  };
+
+  test('a single-select question with previews gets one pane that follows the highlight (231)', () => {
+    const { drawer } = mount([WITH_PREVIEW]);
+    assert.strictEqual(drawer.querySelectorAll('.elic-preview').length, 0,
+      'no inline preview blocks any more');
+    const pane = drawer.querySelector('.elic-preview-pane');
+    assert.ok(pane, 'single-select + preview ⇒ a pane');
+    const caption = pane!.querySelector('.elic-preview-caption')!;
+    const body = pane!.querySelector('.elic-preview-body')!;
+    assert.strictEqual(caption.textContent, 'A', 'defaults to the first option');
+    assert.strictEqual(body.textContent, 'n=1\n[ V ]', 'the text is kept verbatim');
+
     const rows = drawer.querySelectorAll('.elic-option-row');
-    const previews = drawer.querySelectorAll('.elic-preview');
-    assert.strictEqual(previews.length, 2, 'one block per option that has a preview');
-    assert.strictEqual(previews[0].textContent, 'n=1\n[ V ]', 'the text is kept verbatim');
-    assert.strictEqual(previews[0].hidden, true, 'nothing is picked yet');
+    rows[1].dispatch('mouseenter', {});
+    assert.strictEqual(caption.textContent, 'B', 'hovering a row switches the pane');
+    assert.strictEqual(body.textContent, 'n=2\n[ VA ]');
 
-    pickRow(rows[0]);
-    assert.strictEqual(previews[0].hidden, false, 'the picked row expands');
-    assert.strictEqual(previews[1].hidden, true);
+    rows[0].dispatch('focusin', {});
+    assert.strictEqual(caption.textContent, 'A', 'keyboard focus switches it too');
 
-    const first = previews[0];
+    const other = drawer.querySelector('.elic-other-row')!;
+    other.dispatch('mouseenter', {});
+    assert.strictEqual(caption.textContent, 'Other');
+    assert.ok(String(body.textContent).includes('No preview'), 'the Other row has no preview');
+
+    // Picking does not dim or remove the pane: it keeps following the highlight.
     pickRow(rows[1]);
-    assert.strictEqual(previews[0].hidden, true, 'switching rows puts the old one away');
-    assert.strictEqual(previews[1].hidden, false);
-    assert.strictEqual(drawer.querySelectorAll('.elic-preview')[0], first,
-      'and the block is only hidden, never rebuilt (a rebuilt node loses focus mid-typing)');
+    rows[0].dispatch('mouseenter', {});
+    assert.strictEqual(caption.textContent, 'A');
+  });
+
+  test('no pane for multi-select or for a question without previews (231)', () => {
+    const multi = {
+      ...SINGLE,
+      fields: [{
+        name: 'q_multi', kind: 'multi', title: '多选',
+        options: [
+          { value: 'a', title: 'A', preview: 'n=1' },
+          { value: 'b', title: 'B', preview: 'n=2' },
+        ],
+      }],
+    };
+    const plain = {
+      ...SINGLE,
+      fields: [{
+        name: 'q_plain', kind: 'select', title: '无预览',
+        options: [{ value: 'a', title: 'A' }, { value: 'b', title: 'B' }],
+      }],
+    };
+    for (const state of [multi, plain]) {
+      const { drawer } = mount([state]);
+      assert.strictEqual(drawer.querySelectorAll('.elic-preview-pane').length, 0,
+        'no pane without single-select previews');
+      assert.strictEqual(drawer.querySelectorAll('.elic-preview').length, 0,
+        'and no inline blocks either');
+    }
   });
 
   test('a form belonging to another session is not shown here', () => {
@@ -10607,5 +10666,114 @@ suite('chat client logic: mermaid blocks (stub DOM)', () => {
     const chart = block.querySelector('.mermaid-chart') as StubNode;
     assert.ok(String(chart.getAttribute('style') || '').includes('--vac-mermaid-zoom'),
       'the stub fallback still records the zoom variable');
+  });
+});
+
+// [CUSTOM- 提供商（Model providers）在**输入卡的模型选择**里的表现：
+// · 提供商会话 → 菜单只有该提供商一段，值是裸 modelId，按钮显示 "(Provider) 模型名"；
+// · Agent 默认会话 → 一段「Agent default」，并把设置过的自定义模型补进去
+//   （agent 的 model 选项不一定列出它们，用户看到的就是"菜单是空的"）。
+suite('chat client logic: provider sessions in the model picker (stub DOM)', () => {
+  function pickerHarness(): {
+    NS: Record<string, any>; pickers: StubNode; posted: Array<Record<string, unknown>>;
+    docListeners: Record<string, Array<(event: any) => void>>;
+  } {
+    const pickers = new StubNode('div');
+    const { NS, docListeners } = loadClient({
+      promptInput: new StubNode('textarea'),
+      sendStopBtn: new StubNode('button'),
+      slashPopup: new StubNode('div'),
+      slashBtn: new StubNode('button'),
+      attachments: new StubNode('div'),
+      configPickers: pickers,
+      contextMeter: new StubNode('div'),
+    });
+    const posted: Array<Record<string, unknown>> = [];
+    NS.bridge.post = (message: Record<string, unknown>) => { posted.push(message); };
+    NS.bridge.postForSession = (message: Record<string, unknown>) => { posted.push(message); };
+    NS.composer.init();
+    return { NS, pickers, posted, docListeners };
+  }
+
+  const modelOption = (current: string, options: unknown[] = []) => ({
+    id: 'model', name: 'Model', description: 'Which model', category: 'model', type: 'select',
+    currentValue: current, options,
+  });
+
+  const session = (id: string) => ({
+    sessionId: id, agentName: 'Claude Code', title: null, cwd: '/tmp',
+    createdAt: '', loading: false, running: false, unread: false,
+  });
+
+  test('a provider session lists that provider only, and labels the button with it', () => {
+    const h = pickerHarness();
+    h.NS.composer.setFocus(session('s1'), {
+      configOptions: [modelOption('deepseek-v4.1-flash')],
+      customModels: [
+        { modelId: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash' },
+        { modelId: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
+      ],
+      customModelsSupported: true,
+      providerId: 'deepseek',
+      providerName: 'Deepseek',
+    });
+
+    const btn = h.pickers.querySelector('.picker-btn')!;
+    assert.ok(btn.textContent.includes('(Deepseek) DeepSeek V4.1 Flash'), btn.textContent);
+
+    dispatchClick(btn, h.docListeners);
+    const groups = h.pickers.querySelectorAll('.picker-group');
+    assert.strictEqual(groups.length, 1, 'one section, no Agent default mixed in');
+    assert.ok(groups[0].textContent.includes('Deepseek'));
+    const items = h.pickers.querySelectorAll('.picker-item');
+    assert.deepStrictEqual(items.map(item => item.textContent), [
+      'DeepSeek V4.1 Flash', 'DeepSeek V4 Pro',
+    ]);
+
+    dispatchClick(items[1], h.docListeners);
+    const set = h.posted.filter(message => message.type === 'setConfigOption');
+    assert.deepStrictEqual(set, [{ type: 'setConfigOption', sessionId: 's1', configId: 'model', value: 'deepseek-v4-pro' }]);
+  });
+
+  test('a provider session prefixes the label even without a display name', () => {
+    const h = pickerHarness();
+    h.NS.composer.setFocus(session('s1'), {
+      configOptions: [modelOption('deepseek-v4-pro')],
+      customModels: [{ modelId: 'deepseek-v4-pro', name: 'deepseek-v4-pro' }],
+      customModelsSupported: true,
+      providerId: 'deepseek',
+    });
+    assert.ok(h.pickers.querySelector('.picker-btn')!.textContent.includes('(deepseek) deepseek-v4-pro'));
+  });
+
+  test('an Agent-default session still offers the configured custom models', () => {
+    const h = pickerHarness();
+    h.NS.composer.setFocus(session('s1'), {
+      // The agent reported no model candidates at all: the menu must not come up empty.
+      configOptions: [modelOption('my-gateway-model')],
+      customModels: [{ modelId: 'my-gateway-model', name: 'Gateway Model' }],
+      customModelsSupported: true,
+    });
+
+    assert.ok(h.pickers.querySelector('.picker-btn')!.textContent.includes('Gateway Model'));
+    dispatchClick(h.pickers.querySelector('.picker-btn')!, h.docListeners);
+    const groups = h.pickers.querySelectorAll('.picker-group');
+    assert.strictEqual(groups.length, 1);
+    assert.ok(groups[0].textContent.includes('Agent default'));
+    const items = h.pickers.querySelectorAll('.picker-item');
+    assert.deepStrictEqual(items.map(item => item.textContent), ['Gateway Model']);
+  });
+
+  test('a menu with nothing to offer says so instead of showing a blank box', () => {
+    const h = pickerHarness();
+    h.NS.composer.setFocus(session('s1'), {
+      configOptions: [modelOption('m1')],
+      customModels: [],
+      customModelsSupported: true,
+    });
+    dispatchClick(h.pickers.querySelector('.picker-btn')!, h.docListeners);
+    const note = h.pickers.querySelector('.picker-note');
+    assert.ok(note, 'an empty menu carries a note');
+    assert.ok(note!.textContent.includes('reported no models'));
   });
 });

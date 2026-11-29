@@ -87,7 +87,7 @@ function session(sessionId: string, extra: Record<string, unknown> = {}) {
 
 function createClient() {
   const elements: Record<string, FakeElement> = {};
-  for (const id of ['tabs', 'tabStrip', 'defaultAgentBtn', 'defaultAgentMenu', 'cwdBtn', 'newTab']) {
+  for (const id of ['tabs', 'tabStrip', 'defaultAgentBtn', 'defaultAgentMenu', 'draftAgentMenu', 'cwdBtn', 'newTab']) {
     elements[id] = element();
   }
   const document = {
@@ -126,6 +126,7 @@ function createClient() {
     focus: vi.fn((draftId: string) => tabs.setDraftFocus({ draftId, cwd: null })),
     start: vi.fn(),
     drop: vi.fn(),
+    setAgent: vi.fn(),
   };
   NS.draft = draft;
   tabs.init();
@@ -899,5 +900,64 @@ describe('chat tabs: agent identity', () => {
     const tip = document.body.children.find(child => child.className === 'tab-tip');
     const line = tip!.children[1];
     expect(line.children[0].getAttribute('data-shape')).toBe('claude');
+  });
+
+  // [CUSTOM- 地址栏的 Agent 标识：草稿可切换、会话锁定；历史抽屉用 currentAgent 定位。
+  it('currentAgent reports the draft agent, not the last focused session', () => {
+    const { tabs } = withIcons(createClient());
+    tabs.setSessions([summary('s1', 'Codex CLI', 'codex')]);
+    tabs.setFocus(summary('s1', 'Codex CLI', 'codex'));
+    tabs.setDraftFocus({ draftId: 'd1', cwd: null, agentName: 'Claude Code' });
+
+    expect(tabs.currentAgent()).toBe('Claude Code');
+    tabs.setFocus(summary('s1', 'Codex CLI', 'codex'));
+    expect(tabs.currentAgent()).toBe('Codex CLI');
+  });
+
+  it('a draft badge opens the agent menu and hands the pick to the draft', () => {
+    const client = withIcons(createClient());
+    const tabs = client.tabs;
+    tabs.setDraftFocus({ draftId: 'd1', cwd: null, agentName: 'Claude Code' });
+
+    const badge = client.elements.cwdBtn.children.find(child => child.className === 'session-agent')!;
+    expect(badge.getAttribute('role')).toBe('button');
+    expect(badge.getAttribute('tabindex')).toBe('0');
+    expect(badge.title).toContain('click to change');
+
+    let stopped = false;
+    badge.fire('click', { stopPropagation() { stopped = true; }, preventDefault() {} });
+    expect(stopped).toBe(true);
+    const menu = client.elements.draftAgentMenu;
+    expect(menu.className).toContain('open');
+    expect(menu.children[0].textContent).toBe('Agent for this new session');
+
+    const items = menu.children.filter(child => child.className.indexOf('picker-item') >= 0);
+    expect(items).toHaveLength(2);
+    items[1].fire('click', { stopPropagation() {} });
+    expect(menu.className).not.toContain('open');
+    expect(client.draft.setAgent).toHaveBeenCalledWith('d1', 'Codex CLI');
+  });
+
+  it('a draft without its own pick follows the configured default', () => {
+    const { tabs } = createClient();
+    tabs.setAgentChoices({
+      agents: [{ name: 'Claude Code', kind: 'claude' }, { name: 'Codex CLI', kind: 'codex' }],
+      defaultAgent: 'Codex CLI',
+    });
+    tabs.setDraftFocus({ draftId: 'd1', cwd: null });
+    expect(tabs.currentAgent()).toBe('Codex CLI');
+  });
+
+  it('the badge of an open session is not clickable and says why', () => {
+    const client = withIcons(createClient());
+    client.tabs.setSessions([summary('s1', 'Codex CLI', 'codex')]);
+    client.tabs.setFocus(summary('s1', 'Codex CLI', 'codex'));
+
+    const badge = client.elements.cwdBtn.children.find(child => child.className === 'session-agent')!;
+    expect(badge.getAttribute('role')).toBeNull();
+    expect(badge.getAttribute('data-agent-pick')).toBeNull();
+    expect(badge.title).toContain('fixed for this session');
+    badge.fire('click', { stopPropagation() {} });
+    expect(client.elements.draftAgentMenu.className).not.toContain('open');
   });
 });

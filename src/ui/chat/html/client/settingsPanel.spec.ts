@@ -573,3 +573,206 @@ describe('settings panel: custom model ordering', () => {
     expect(panel.elements.settingsSubOverlay.hidden).toBe(false);
   });
 });
+
+// --- [CUSTOM- 提供商分组（vac.modelProviders）编辑器 -----------------------------
+// 复用上面的桩 DOM；这里只关心「Done 后能不能关掉」与「回执键顺序不同会不会反复提交」。
+
+function providerItem(value: any[], overrides: Record<string, unknown> = {}): any {
+  return {
+    key: 'vac.modelProviders', group: 'advanced', label: 'Model providers', type: 'providers',
+    value,
+    providerBaseline: 'global|global|base',
+    ...overrides,
+  };
+}
+
+function makeProviderPanel(value: any[], overrides: Record<string, unknown> = {}) {
+  const elements: Record<string, StubNode> = {
+    settingsBtn: new StubNode('button'),
+    settingsOverlay: new StubNode('div'),
+    settingsNav: new StubNode('div'),
+    settingsBody: new StubNode('div'),
+    settingsClose: new StubNode('button'),
+    settingsSubOverlay: new StubNode('div'),
+    settingsSubTitle: new StubNode('span'),
+    settingsSubBody: new StubNode('div'),
+    settingsSubClose: new StubNode('button'),
+  };
+  elements.settingsOverlay.hidden = true;
+  elements.settingsSubOverlay.hidden = true;
+  const win: any = { addEventListener() {}, removeEventListener() {} };
+  const doc: any = {
+    createElement: (tag: string) => new StubNode(tag),
+    createTextNode: (text: string) => new StubText(text),
+    getElementById: (id: string) => elements[id] ?? null,
+    addEventListener() {},
+  };
+  new Function('window', 'document', domClient)(win, doc);
+  new Function('window', 'document', settingsPanelClient)(win, doc);
+  const NS = win.__vac;
+  const posted: any[] = [];
+  NS.bridge = { post: (message: any) => { posted.push(message); } };
+  NS.popover = { confirm: (options: any) => { options?.onConfirm?.(); return true; } };
+  NS.settingsPanel.init();
+  NS.settingsPanel.open();
+  NS.settingsPanel.setItems([providerItem(value, overrides)]);
+  posted.length = 0;
+
+  const setItems = (nextValue: any[], sync?: any): void => {
+    NS.settingsPanel.setItems([providerItem(nextValue, { ...overrides, ...(sync ? { providerSync: sync } : {}) })]);
+  };
+  const openEditor = (): void => {
+    elements.settingsBody.querySelector('.settings-action')!.dispatch('click', {});
+  };
+  const done = (): StubNode => elements.settingsSubBody
+    .querySelectorAll('.settings-editor-footer .settings-action')[0];
+  const addProvider = (): void => {
+    elements.settingsSubBody.querySelector('.settings-provider-add')!.dispatch('click', {});
+  };
+  const cards = (): StubNode[] => elements.settingsSubBody.querySelectorAll('.settings-provider-card');
+  const field = (card: StubNode, cls: string): StubNode => card.querySelector('.' + cls)!;
+
+  return { NS, elements, posted, setItems, openEditor, done, addProvider, cards, field };
+}
+
+describe('settings panel: model providers editor', () => {
+  const acme = {
+    id: 'acme', name: 'Acme', apiType: 'anthropic', baseUrl: 'https://acme.example',
+    apiKey: 'sk-1', models: [{ modelId: 'acme-large', name: 'Acme Large' }],
+  };
+
+  it('closes after Done once the host confirms the save, without resubmitting', () => {
+    const panel = makeProviderPanel([]);
+    panel.openEditor();
+    expect(panel.elements.settingsSubOverlay.hidden).toBe(false);
+
+    panel.addProvider();
+    const card = panel.cards()[0];
+    panel.field(card, 'settings-provider-id').value = 'acme';
+    panel.field(card, 'settings-provider-name').value = 'Acme';
+    panel.field(card, 'settings-provider-base').value = 'https://acme.example';
+    panel.field(card, 'settings-provider-key').value = 'sk-1';
+    card.querySelector('.settings-model-add')!.dispatch('click', {});
+    const modelRow = card.querySelectorAll('.settings-model-row')[0];
+    modelRow.querySelectorAll('input')[0].value = 'acme-large';
+    modelRow.querySelectorAll('input')[1].value = 'Acme Large';
+    panel.field(card, 'settings-provider-id').dispatch('change', {});
+
+    panel.done().dispatch('click', {});
+    const sent = panel.posted.filter(message => message.type === 'setProviderList');
+    expect(sent).toHaveLength(1);
+    expect(sent[0].value[0]).toMatchObject({ id: 'acme', apiType: 'anthropic', baseUrl: 'https://acme.example' });
+    // 宿主还没回执：面板留着（正在保存），但不能再发第二条。
+    expect(panel.elements.settingsSubOverlay.hidden).toBe(false);
+
+    // 宿主的回执键顺序与 DOM 采集不同（normalizeModelProviders 的构造顺序）。
+    panel.setItems([acme], {
+      requestId: sent[0].requestId, status: 'saved',
+      providers: [{
+        id: 'acme', name: 'Acme', apiType: 'anthropic', baseUrl: 'https://acme.example',
+        apiKey: 'sk-1', models: [{ modelId: 'acme-large', name: 'Acme Large', description: undefined }],
+      }],
+      baseline: 'global|global|saved',
+    });
+    expect(panel.elements.settingsSubOverlay.hidden).toBe(true);
+    expect(panel.posted.filter(message => message.type === 'setProviderList')).toHaveLength(1);
+  });
+
+  it('keeps headers and env that the editor does not render', () => {
+    const panel = makeProviderPanel([{ ...acme, headers: { 'X-Key': 'v' }, env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: 'h' } }]);
+    panel.openEditor();
+    panel.field(panel.cards()[0], 'settings-provider-name').value = 'Acme Renamed';
+    panel.field(panel.cards()[0], 'settings-provider-name').dispatch('change', {});
+    const sent = panel.posted.find(message => message.type === 'setProviderList');
+    expect(sent.value[0]).toMatchObject({
+      name: 'Acme Renamed',
+      headers: { 'X-Key': 'v' },
+      env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: 'h' },
+    });
+  });
+
+  it('collects the optional per-protocol base URLs', () => {
+    const panel = makeProviderPanel([acme]);
+    panel.openEditor();
+    const card = panel.cards()[0];
+    panel.field(card, 'settings-provider-openai-base').value = 'https://acme.example/v1';
+    panel.field(card, 'settings-provider-openai-base').dispatch('change', {});
+    const sent = panel.posted.find(message => message.type === 'setProviderList');
+    expect(sent.value[0].openaiBaseUrl).toBe('https://acme.example/v1');
+    expect(sent.value[0].baseUrl).toBe('https://acme.example');
+  });
+
+  it('never redraws the cards when the host drops an entry — the user may be editing', () => {
+    const panel = makeProviderPanel([]);
+    panel.openEditor();
+    panel.addProvider();
+    const card = panel.cards()[0];
+    panel.field(card, 'settings-provider-id').value = 'bad';
+    panel.field(card, 'settings-provider-base').value = 'not a url';
+    panel.field(card, 'settings-provider-id').dispatch('change', {});
+
+    const sent = panel.posted.filter(message => message.type === 'setProviderList');
+    expect(sent).toHaveLength(1);
+    // 宿主拒绝了这个条目：回执里没有它。卡片与正在输入的**原样留着**（重画会丢输入），
+    // 也不能因此再发一条同样的值；只给一句"有条目没被保存"。
+    panel.setItems([], { requestId: sent[0].requestId, status: 'saved', providers: [], baseline: 'global|global|empty' });
+    expect(panel.cards()).toHaveLength(1);
+    expect(panel.field(panel.cards()[0], 'settings-provider-id').value).toBe('bad');
+    expect(panel.elements.settingsSubOverlay.hidden).toBe(false);
+    expect(panel.posted.filter(message => message.type === 'setProviderList')).toHaveLength(1);
+    expect(panel.elements.settingsSubBody.textContent).toContain('were not saved');
+  });
+
+  it('keeps editing safe across a save that follows a blur (no card rebuild)', () => {
+    const panel = makeProviderPanel([acme]);
+    panel.openEditor();
+    // 用户在卡片 A 改名字（blur 触发保存），同时已经点开一张新卡片准备填。
+    panel.field(panel.cards()[0], 'settings-provider-name').value = 'Acme 2';
+    panel.field(panel.cards()[0], 'settings-provider-name').dispatch('change', {});
+    panel.addProvider();
+    panel.field(panel.cards()[1], 'settings-provider-id').value = 'sec';
+    panel.field(panel.cards()[1], 'settings-provider-base').value = 'https://sec.example';
+
+    const first = panel.posted.filter(message => message.type === 'setProviderList')[0];
+    panel.setItems([{ ...acme, name: 'Acme 2' }], {
+      requestId: first.requestId, status: 'saved', providers: [{ ...acme, name: 'Acme 2' }], baseline: 'global|global|a',
+    });
+    // 两张卡都还在，第二张的输入没被回执冲掉。
+    expect(panel.cards()).toHaveLength(2);
+    expect(panel.field(panel.cards()[1], 'settings-provider-id').value).toBe('sec');
+  });
+
+  it('the API key field is masked and has a reveal toggle', () => {
+    const panel = makeProviderPanel([acme]);
+    panel.openEditor();
+    const key = panel.field(panel.cards()[0], 'settings-provider-key');
+    expect(key.type).toBe('password');
+    const toggle = panel.cards()[0].querySelector('.settings-secret-toggle')!;
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    toggle.dispatch('click', { preventDefault() {} });
+    expect(key.type).toBe('text');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    toggle.dispatch('click', { preventDefault() {} });
+    expect(key.type).toBe('password');
+    // 值本身不受影响（collectProviders 仍按 input.value 读）。
+    expect(key.value).toBe('sk-1');
+  });
+
+  it('shows the key status hint and the conflict actions', () => {
+    const panel = makeProviderPanel([acme], { providerKeyStatus: { acme: 'env-missing' } });
+    panel.openEditor();
+    expect(panel.elements.settingsSubBody.textContent).toContain('Environment variable is not set');
+
+    panel.field(panel.cards()[0], 'settings-provider-name').value = 'Other';
+    panel.field(panel.cards()[0], 'settings-provider-name').dispatch('change', {});
+    const sent = panel.posted.find(message => message.type === 'setProviderList');
+    panel.setItems([acme], {
+      requestId: sent.requestId, status: 'conflict', providers: [acme], baseline: 'global|global|x',
+    });
+    const links = (): StubNode[] => panel.elements.settingsSubBody
+      .querySelectorAll('.settings-model-status-actions .settings-link');
+    expect(links().map(button => button.textContent)).toEqual(['Reload', 'Overwrite']);
+    links()[0].dispatch('click', {});
+    expect(panel.elements.settingsSubBody.querySelector('.settings-provider-name')!.value).toBe('Acme');
+  });
+});

@@ -39,6 +39,7 @@ import type {
   MarkdownRendered,
   RenderMarkdownItem,
   ModelListSync,
+  ModelProviderChoice,
   RecoverableSession,
   RestoreChoice,
   SessionMeta,
@@ -50,8 +51,14 @@ import type {
 } from './protocol';
 // [CUSTOM- 自定义模型读取迁到 config 层（SessionManager 也要读同一份）。
 import { customModelSignature, normalizeCustomModels, type CustomModel } from '../../config/CustomModels';
+// [CUSTOM- 按提供商分组的自定义模型（`vac.modelProviders`）。
+import { apiKeyStatus, normalizeModelProviders, type ModelProvider } from '../../config/ModelProviders';
+import { providerApplies, providerApiFor } from '../../agents/ProviderRouting';
+import { providerEndpointFor } from '../../config/ModelProviders';
 // [CUSTOM- 模型列表写入的串行队列（拖拽排序会连续提交；并发写会让基线互相冲突）。
-import { modelListBaseline, modelListBaselineMatches, SerialTaskQueue } from '../../config/ModelListSync';
+import {
+  modelListBaseline, modelListBaselineMatches, providerListBaseline, providerListBaselineMatches, SerialTaskQueue,
+} from '../../config/ModelListSync';
 // [CUSTOM- 设置项的作用域：工作区 > 用户 > 跨 IDE 全局文件 > 内置默认。
 import { GLOBAL_SETTING_KEYS } from '../../config/GlobalSettings';
 import {
@@ -60,7 +67,10 @@ import {
 // [CUSTOM- 回放结束时的 markdown 预渲染（见 prefillReplayMarkdown）。
 import type { AssistantEntry, ThoughtEntry, ToolInvocation, TranscriptEntry } from './transcript/types';
 import type { IChatPanel, PanelContext, SideChatOpener } from './panelContract';
-import { primaryAgentName, getAgentNames, getAgentConfig, getAgentKind } from '../../config/AgentConfig';
+import {
+  agentCustomModels, agentForProvider, baseAgentName, getAgentNames, getAgentConfig, getAgentKind, primaryAgentName,
+  providerOfAgent,
+} from '../../config/AgentConfig';
 import { profileFor } from '../../agents/AgentProfile';
 import { viewSurface, type ChatSurface, type SurfaceKey } from './ChatSurface';
 // [CUSTOM- 会话状态通知（等待权限 / 等待表单 / 轮次完成）。宿主只认这个类型，
@@ -573,6 +583,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
   // [CUSTOM- 自定义模型列表写入串行化；回执随下一次 settings 广播回到发起面。
   private readonly modelListWrites = new SerialTaskQueue();
   private modelListSync: ModelListSync | null = null;
+  private providerSync: ModelListSync | null = null;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -846,6 +857,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         // VS Code 的 Settings UI 里被改：面板上的控件不能显示过期值。
         if (e.affectsConfiguration('vac')) { this.postSettings(); }
         if (e.affectsConfiguration('vac.customModels')) { this.postCustomModels(); }
+        if (e.affectsConfiguration('vac.modelProviders')) { this.postSettings(); }
         if (e.affectsConfiguration('vac.defaultAgent')) { this.postAgentChoices(); }
         if (e.affectsConfiguration('vac.agents')) {
           this.agentKindCache.clear();
@@ -1316,6 +1328,8 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
           // [CUSTOM- 草稿页显式勾选的额外根目录（多根工作区）。
           (msg as { additionalDirectories?: string[] }).additionalDirectories ?? [],
           from,
+          // [CUSTOM- 草稿页选中的模型所属提供商（见 ModelProviders）：会话建在派生连接上。
+          (msg as { providerId?: string }).providerId,
         );
         return;
       // [CUSTOM- 草稿页的输入卡该显示什么（模式/模型/命令）。同区、同样不带
@@ -1489,6 +1503,20 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         const baseline = (msg as { baseline?: unknown }).baseline;
         if (!requestId || typeof baseline !== 'string') { return; }
         this.handleSetModelList(
+          requestId,
+          baseline,
+          (msg as { value?: unknown }).value,
+          (msg as { force?: unknown }).force === true,
+        );
+        return;
+      }
+      // [CUSTOM- 提供商分组列表（`vac.modelProviders`）的写入：与 setModelList 同一条 CAS 语义。
+      case 'setProviderList': {
+        const rawId = (msg as { requestId?: unknown }).requestId;
+        const requestId = typeof rawId === 'string' ? rawId : '';
+        const baseline = (msg as { baseline?: unknown }).baseline;
+        if (!requestId || typeof baseline !== 'string') { return; }
+        this.handleSetProviderList(
           requestId,
           baseline,
           (msg as { value?: unknown }).value,
@@ -3886,7 +3914,12 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     const connected = this.sessionManager.isAgentConnected(agent);
     const caps = this.sessionManager.getCachedCapabilities(agent);
     const local = (): Array<Omit<HistorySessionSummary, 'dirKey'>> => {
-      const entries = this.sessionManager.getHistoryStore()?.list(agent, this.workspaceCwd()) ?? [];
+      const store = this.sessionManager.getHistoryStore();
+      // [CUSTOM- 提供商连接（`<agent>@<providerId>`）上的会话也属于这个 agent 的历史。
+      const names = [agent, ...(store?.agentNames() ?? []).filter(
+        name => name !== agent && baseAgentName(name) === agent && !!getAgentConfig(name),
+      )];
+      const entries = names.flatMap(name => store?.list(name, this.workspaceCwd()) ?? []);
       // [CUSTOM- Live sessions are no longer hidden — the current
       // session should appear in the picker too (clicking it just re-focuses).
       return entries
@@ -3898,6 +3931,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
           // [CUSTOM- Marked here (the merge no longer invents the mark): a
           // row only the cache knows about may be gone agent-side, and the client says so.
           fromCache: true,
+          agentName: e.agentName,
         }));
     };
 
@@ -3918,6 +3952,9 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
               title,
               cwd: typeof info.cwd === 'string' ? info.cwd : undefined,
               updatedAt: typeof info.updatedAt === 'string' ? info.updatedAt : undefined,
+              // A row from the agent's own list lives on the connection it was listed from, unless
+              // the local cache knows it belongs to a provider connection.
+              agentName: stored?.agentName ?? this.sessionManager.routeSessionAgent(agent, sessionId),
             };
           });
         // [CUSTOM- UNION with the local cache instead of replacing it.
@@ -3972,6 +4009,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
           cwd: r.cwd,
           updatedAt: r.updatedAt,
           fromDisk: true,
+          agentName: this.sessionManager.routeSessionAgent(agent, r.sessionId),
         }));
     } catch (e) {
       log(`${LOG_PREFIX}: transcript supplement failed (ignored): ${(e as Error)?.message ?? e}`);
@@ -4033,7 +4071,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
    */
   private async handleDeleteSession(agentName: string, sessionId: string): Promise<void> {
     try {
-      await this.sessionManager.deleteSession(agentName, sessionId);
+      await this.sessionManager.deleteSession(this.sessionManager.routeSessionAgent(agentName, sessionId), sessionId);
       this.post({ type: 'sessionAction', action: 'delete', sessionId });
     } catch (e) {
       this.reportError(sessionId, e);
@@ -4137,7 +4175,9 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     // 选择器用的 —— 那是导航，不该越点越多；恢复则相反，它就是要多开）。
     keepOthers = false,
   ): Promise<boolean> {
-    const agent = this.panelAgent(agentName);
+    // [CUSTOM- 行里记的连接可能已经被删掉的提供商：退回配置过的 agent 或仍存在的提供商连接。
+    const routed = this.panelAgent(agentName ? this.sessionManager.routeSessionAgent(agentName, sessionId) : undefined);
+    const agent = routed && getAgentConfig(routed) ? routed : this.panelAgent(agentName);
     if (!agent || !sessionId) { return false; }
     if (this.openingHistorySessions.has(sessionId)) {
       log(`${LOG_PREFIX}: ${sessionId} is already being opened; ignoring the duplicate request`);
@@ -4432,7 +4472,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     }
     if (String(option.currentValue ?? '') === modelId) { return; }
     const values = selectValues(option as SessionConfigOption);
-    const custom = this.customModels().some(model => model.modelId === modelId);
+    const custom = agentCustomModels(session.agentName).some(model => model.modelId === modelId);
     if (!values.includes(modelId) && !custom) {
       log(`${LOG_PREFIX}: default model ${modelId} is no longer a candidate; skipped`);
       return;
@@ -4519,8 +4559,10 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       configOptions: withRememberedMode(snapshot?.configOptions ?? [], agent ? this.lastMode.get(agent) : undefined),
       availableCommands: snapshot?.availableCommands ?? [],
       // [CUSTOM- 自定义模型别名——只对接受 `_meta.extraModels` 的 agent 下发。
-      customModels: profile.customModels ? this.customModels() : [],
+      customModels: profile.customModels ? agentCustomModels(agent ?? '') : [],
       customModelsSupported: profile.customModels,
+      // [CUSTOM- 可选提供商（草稿页的模型菜单按它分组：选中某个提供商的模型即锁定该提供商）。
+      modelProviders: this.providerChoicesFor(agent),
     }, to);
   }
 
@@ -4646,6 +4688,9 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     // [CUSTOM- 草稿页显式勾选的额外根目录（多根工作区）。
     additionalDirectories: string[] = [],
     to: SurfaceKey = 'view',
+    // [CUSTOM- 选中的模型所属提供商：会话建在 `<agent>@<providerId>` 这条派生连接上，
+    // 提供商由此锁定（换提供商要新建会话）。
+    providerId?: string,
   ): Promise<void> {
     const agent = this.panelAgent(agentName);
     if (!agent) {
@@ -4658,10 +4703,15 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       return;
     }
     const target = cwd?.trim() || this.sessionManager.resolveDefaultCwd();
-    log(`${LOG_PREFIX}: draft ${draftId}: creating a session for ${agent} in ${target}`);
+    // [CUSTOM- 提供商只在仍然存在、且协议对得上时生效；否则退回 Agent 默认路由。
+    const routed = providerId
+      && this.providerChoicesFor(agent).some(choice => choice.id === providerId && choice.compatible)
+      ? agentForProvider(agent, providerId)
+      : agent;
+    log(`${LOG_PREFIX}: draft ${draftId}: creating a session for ${routed} in ${target}`);
 
     try {
-      const session = await this.sessionManager.createSession(agent, { cwd: target, focus: true, additionalDirectories });
+      const session = await this.sessionManager.createSession(routed, { cwd: target, focus: true, additionalDirectories });
       // [CUSTOM- Remember the extra roots with the history row so reopening this
       // session (also after a window reload) can pass them to session/load.
       if (session.additionalDirectories?.length) {
@@ -4732,7 +4782,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     // 在草稿页显式选过它 —— 放行并照常转发给 agent（agent 最终裁决），否则会被当成坏值跳过。
     // 只对接受 `_meta.extraModels` 的 agent 放行：其它 agent 从没收到过这些 id。
     const customAllowed = profileFor(getAgentKind(session.agentName)).customModels;
-    const customModelIds = new Set(customAllowed ? this.customModels().map(m => m.modelId) : []);
+    const customModelIds = new Set(customAllowed ? agentCustomModels(session.agentName).map(m => m.modelId) : []);
     let applied = 0;
     for (const { configId, value } of selections) {
       const option = options.find(o => o.id === configId);
@@ -5007,6 +5057,11 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     const customSource = this.settingsIO.resolve('vac.customModels', 'global');
     const customValue = customSource.layers.find(entry => entry.layer === customSource.effective)?.value;
     const customModels = normalizeCustomModels(customValue);
+    const providerSource = this.settingsIO.resolve('vac.modelProviders', 'global');
+    const providerValue = providerSource.layers.find(entry => entry.layer === providerSource.effective)?.value;
+    const providers = normalizeModelProviders(providerValue);
+    const keyStatus: Record<string, ReturnType<typeof apiKeyStatus>> = {};
+    for (const provider of providers) { keyStatus[provider.id] = apiKeyStatus(provider, process.env); }
     const agentNames = getAgentNames();
     // A renamed/removed agent falls back to "First agent", matching primaryAgentName().
     const configuredDefaultAgent = config.get<string>('defaultAgent') ?? '';
@@ -5215,9 +5270,19 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         ...this.configScope('vac.logTraffic', 'ide'),
       },
       {
+        key: 'vac.modelProviders', group: 'advanced', type: 'providers',
+        label: 'Model providers',
+        description: 'Providers grouped by API key and base URL; each carries its own models. Stored in the cross-IDE global config (~/.vac/config.json) — keys are never written to settings.json. A session picks its provider when it is created: Claude takes "anthropic" providers, Codex takes "openai" (Responses API) ones.',
+        value: providers,
+        providerBaseline: providerListBaseline(providerSource.effective, providerSource.writeTarget, providerValue),
+        ...(this.providerSync ? { providerSync: this.providerSync } : {}),
+        providerKeyStatus: keyStatus,
+        ...this.configScope('vac.modelProviders', 'global', providerSource),
+      },
+      {
         key: 'vac.customModels', group: 'advanced', type: 'models',
-        label: 'Custom models',
-        description: 'Injected into the agent as extra model choices (per agent support). Stored in the cross-IDE global config unless overridden here.',
+        label: 'Agent default models',
+        description: "Extra models for the agent's own routing (\"Agent default\"), injected as extra model choices (per agent support). Stored in the cross-IDE global config unless overridden here.",
         value: customModels,
         modelBaseline: modelListBaseline(customSource.effective, customSource.writeTarget, customValue),
         ...(this.modelListSync ? { modelSync: this.modelListSync } : {}),
@@ -5404,9 +5469,10 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     ) as { options?: unknown } | undefined;
     if (!option || !Array.isArray(option.options)) { return null; }
     const customAllowed = category === 'model' && profileFor(getAgentKind(agent)).customModels;
+    const connectionModels = agentCustomModels(agent);
     const names = new Map<string, string>();
     if (customAllowed) {
-      for (const model of this.customModels()) { names.set(model.modelId, model.name || model.modelId); }
+      for (const model of connectionModels) { names.set(model.modelId, model.name || model.modelId); }
     }
     const out: SettingOption[] = [{ value: '', label: 'Agent default' }];
     for (const entry of option.options as Array<{ value?: unknown; name?: unknown; options?: unknown }>) {
@@ -5425,7 +5491,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     // session/new 时注入）。新会话一定会带上它们，所以这里也补进候选——否则刚配好的模型
     // 无法设为默认值，看起来就像设置没生效。
     if (customAllowed) {
-      for (const model of this.customModels()) {
+      for (const model of connectionModels) {
         const id = String(model.modelId || '').trim();
         if (!id || out.some(item => item.value === id)) { continue; }
         out.push({ value: id, label: model.name || id });
@@ -5524,6 +5590,67 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       // 否则客户端会永远停在 in-flight（连关闭编辑器都会被拒绝）。
       this.modelListSync = { requestId, status: 'error', message: errorDetail(e) };
       log(`${LOG_PREFIX}: model list write failed: ${errorDetail(e)}`);
+      this.postSettings();
+    });
+  }
+
+  /**
+   * [CUSTOM- 提供商分组列表（`vac.modelProviders`）的写入：与 `handleSetModelList` 同一套
+   * compare-and-set 与串行队列。值只落跨 IDE 全局文件（可含明文 key，见 GlobalSettings）。
+   */
+  private handleSetProviderList(requestId: string, baseline: string, value: unknown, force: boolean): void {
+    void this.modelListWrites.enqueue(async () => {
+      const source = this.settingsIO.resolve('vac.modelProviders', 'global');
+      const currentValue = source.layers.find(entry => entry.layer === source.effective)?.value;
+      const conflict = (current: unknown, message: string): void => {
+        this.providerSync = {
+          requestId,
+          status: 'conflict',
+          providers: normalizeModelProviders(current),
+          baseline: providerListBaseline(source.effective, source.writeTarget, current),
+          message,
+        };
+        this.postSettings();
+      };
+      if (!providerListBaselineMatches(baseline, source.effective, source.writeTarget, currentValue)) {
+        conflict(currentValue, force
+          ? 'Model providers changed again after your overwrite confirmation.'
+          : 'Model providers changed elsewhere.');
+        return;
+      }
+      const next = normalizeModelProviders(value);
+      const expected = JSON.stringify(next);
+      try {
+        await this.settingsIO.write('vac.modelProviders', next, source.writeTarget);
+      } catch (e) {
+        this.providerSync = { requestId, status: 'error', message: errorDetail(e) };
+        this.postSettings();
+        return;
+      }
+      const savedSource = this.settingsIO.resolve('vac.modelProviders', 'global');
+      const savedValue = savedSource.layers.find(entry => entry.layer === savedSource.effective)?.value;
+      const writtenValue = savedSource.layers.find(entry => entry.layer === source.writeTarget)?.value;
+      if (JSON.stringify(normalizeModelProviders(writtenValue)) !== expected
+        || JSON.stringify(normalizeModelProviders(savedValue)) !== expected) {
+        conflict(savedValue, 'Model providers were changed by another writer before the save could take effect.');
+        return;
+      }
+      this.providerSync = {
+        requestId,
+        status: 'saved',
+        providers: normalizeModelProviders(savedValue),
+        baseline: providerListBaseline(savedSource.effective, savedSource.writeTarget, savedValue),
+      };
+      // 输入卡的提供商分组与设置面板的 key 状态都跟着新值重算。
+      this.postSettings();
+      // 输入卡的提供商分组 / 别名都跟着新值重算；会话内只显示自己那个提供商的模型。
+      for (const session of this.sessionManager.getLiveSessions()) { this.pushMeta(session.sessionId); }
+      this.postCustomModels();
+      // 已经打开的草稿页要重新问一次候选：否则刚配好的提供商要等重新进草稿页才出现。
+      this.post({ type: 'draftOptionsChanged', agentName: '' });
+    }).catch(e => {
+      this.providerSync = { requestId, status: 'error', message: errorDetail(e) };
+      log(`${LOG_PREFIX}: provider list write failed: ${errorDetail(e)}`);
       this.postSettings();
     });
   }
@@ -5632,6 +5759,12 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         });
         break;
       }
+      case 'vac.modelProviders':
+        await this.modelListWrites.enqueue(async () => {
+          await this.writeConfigSetting('vac.modelProviders', normalizeModelProviders(value), 'global');
+          this.postSettings();
+        });
+        break;
       case 'vac.agents':
         await this.writeConfigSetting('vac.agents', sanitizeAgentsConfig(value), 'ide');
         break;
@@ -6091,6 +6224,30 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     return normalizeCustomModels(value);
   }
 
+  /** The provider groups (`vac.modelProviders`), read from the cross-IDE global config. */
+  private modelProviders(): ModelProvider[] {
+    const source = this.settingsIO.resolve('vac.modelProviders', 'global');
+    return normalizeModelProviders(source.layers.find(entry => entry.layer === source.effective)?.value);
+  }
+
+  /**
+   * The providers a draft page may route a new session of `agent` through. Providers whose
+   * protocol does not fit the agent are included with `compatible: false` so the draft menu can
+   * say why they are not selectable, instead of making them look missing.
+   */
+  private providerChoicesFor(agent: string | null): ModelProviderChoice[] {
+    const kind = agent ? getAgentKind(agent) : 'generic';
+    if (!providerApiFor(kind)) { return []; }
+    return this.modelProviders().map(provider => ({
+      id: provider.id,
+      name: provider.name,
+      apiType: provider.apiType,
+      protocols: (['anthropic', 'openai'] as const).filter(api => !!providerEndpointFor(provider, api)),
+      models: provider.models,
+      compatible: providerApplies(provider, kind),
+    }));
+  }
+
   private metaOf(sessionId: string): SessionMeta {
     const session = sessionOf(this.sessionManager, sessionId);
     const profile = profileFor(session ? getAgentKind(session.agentName) : 'generic');
@@ -6123,9 +6280,15 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       // [CUSTOM- 额外根目录（多根工作区）——只读展示，随 focus/boot 下发。
       additionalDirectories: session?.additionalDirectories ?? [],
       // [CUSTOM- 自定义模型别名——只对接受 `_meta.extraModels` 的 agent 下发。
-      customModels: profile.customModels ? this.customModels() : [],
+      // 派生连接上就是它那个提供商的模型列表。
+      customModels: profile.customModels ? agentCustomModels(session?.agentName ?? '') : [],
       customModelsSupported: profile.customModels,
       messageFork: profile.messageFork,
+      // [CUSTOM- 会话所属提供商；缺省 = Agent 默认路由。名字也带上：模型按钮要显示
+      // "(Provider) 模型名"。
+      ...(providerOfAgent(session?.agentName ?? '')
+        ? { providerId: providerOfAgent(session?.agentName ?? '')!.id, providerName: providerOfAgent(session?.agentName ?? '')!.name }
+        : {}),
     };
   }
 

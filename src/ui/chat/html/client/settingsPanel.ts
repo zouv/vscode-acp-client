@@ -32,6 +32,8 @@ export const settingsPanelClient = `
   // 模型编辑器还没提交的最终状态：Esc/点遮罩关闭时 change 事件不一定触发，
   // 关面板前按 DOM 里的真实值补一次提交（与上次提交相同的快照则跳过）。
   var modelCommit = null;
+  // [CUSTOM- 提供商分组编辑器（vac.modelProviders）的未提交状态，形状与 modelCommit 同源。
+  var providerCommit = null;
   // [CUSTOM- 模型排序请求的 id：多个 surface 都会收到 settings 广播，各自本地计数会撞号，
   // 所以用随机 UUID（不可用时退回「时间 + 随机 + 序号」），只让发起面认领自己的回执。
   var modelRequestSeq = 0;
@@ -78,6 +80,14 @@ export const settingsPanelClient = `
       if (isEditorOpen()) { return; }
       return;
     }
+    if (providerCommit && providerCommit.error) {
+      discardProviderChanges(function () {
+        overlay.hidden = true;
+        if (gear && gear.focus) { gear.focus(); }
+      });
+      if (isEditorOpen()) { return; }
+      return;
+    }
     closeEditor();
     // [CUSTOM- 模型编辑器在保存中/冲突/错误时会拒绝关闭（要保留草稿与选择按钮）；
     // 此时主面板也不能消失，否则那层 UI 跟着被藏掉，用户就再也看不到冲突。
@@ -95,6 +105,14 @@ export const settingsPanelClient = `
       for (var i = 0; i < next.length; i++) {
         if (next[i] && next[i].key === modelCommit.key && next[i].modelSync) {
           applyModelSync(next[i].modelSync);
+          break;
+        }
+      }
+    }
+    if (providerCommit && next) {
+      for (var j = 0; j < next.length; j++) {
+        if (next[j] && next[j].key === providerCommit.key && next[j].providerSync) {
+          applyProviderSync(next[j].providerSync);
           break;
         }
       }
@@ -184,10 +202,13 @@ export const settingsPanelClient = `
       text.appendChild(line);
     }
     // [CUSTOM- 摘要放在文字列（不是控件列）：这样 Edit… 与其它设置的控件右缘对齐。
-    if (item.type === 'models' || item.type === 'json') {
-      var summary = item.type === 'models'
-        ? (Object.prototype.toString.call(item.value) === '[object Array]' ? item.value.length : 0) + ' model(s)'
-        : 'JSON object';
+    if (item.type === 'models' || item.type === 'providers' || item.type === 'json') {
+      var valueList = Object.prototype.toString.call(item.value) === '[object Array]' ? item.value : [];
+      var summary = item.type === 'json'
+        ? 'JSON object'
+        : item.type === 'providers'
+          ? valueList.length + ' provider(s)'
+          : valueList.length + ' model(s)';
       text.appendChild(NS.dom.el('div', 'settings-desc settings-summary', summary));
     }
     var warningText = localWarnings[item.key] || item.warning || '';
@@ -616,7 +637,7 @@ export const settingsPanelClient = `
       }
       return wrap;
     }
-    if (item.type === 'json' || item.type === 'models') {
+    if (item.type === 'json' || item.type === 'models' || item.type === 'providers') {
       // [CUSTOM- 编辑器单独弹子面板（2026-10-21）：模型一多，内联列表会把主面板撑爆。
       // 摘要已放在文字列，这里只留按钮，右缘与其它控件对齐。
       var edit = NS.dom.el('button', 'settings-action', 'Edit\\u2026');
@@ -1055,6 +1076,7 @@ export const settingsPanelClient = `
 
   function hideEditor() {
     modelCommit = null;
+    providerCommit = null;
     subOverlay.hidden = true;
     if (subBody) { NS.dom.clear(subBody); }
   }
@@ -1065,7 +1087,9 @@ export const settingsPanelClient = `
   function openEditor(item) {
     if (!subOverlay || !subBody) { return; }
     modelCommit = null;
+    providerCommit = null;
     modelDragRow = null;
+    if (item.type === 'providers') { openProviderEditor(item); return; }
     if (subTitle) { subTitle.textContent = item.label || item.key; }
     NS.dom.clear(subBody);
     var editor = NS.dom.el('div', 'settings-editor');
@@ -1184,6 +1208,18 @@ export const settingsPanelClient = `
     }
     // [CUSTOM- 模型编辑器：先把 DOM 真值排队提交，再决定能不能关。
     // 在途/冲突必须留下面板，否则"保留草稿 + Reload/覆盖"没有落点。
+    if (providerCommit) {
+      var providerLocal = canonicalJson(collectProviders(providerCommit.root));
+      if (providerLocal !== providerCommit.valueSignature || providerCommit.inFlight !== null
+        || providerCommit.pending || providerCommit.conflict || providerCommit.error) {
+        providerCommit.closeAfterSave = true;
+        queueProviderCommit(false);
+        maybeCloseProviderEditor();
+        return;
+      }
+      hideEditor();
+      return;
+    }
     if (modelCommit) {
       var local = JSON.stringify(collectModels(modelCommit.list));
       if (local !== modelCommit.valueSignature || modelCommit.inFlight !== null
@@ -1198,6 +1234,482 @@ export const settingsPanelClient = `
     }
     subOverlay.hidden = true;
     if (subBody) { NS.dom.clear(subBody); }
+  }
+
+
+  /**
+   * [CUSTOM- 键顺序无关的稳定序列化：比较"有没有改"不能用 JSON.stringify ——
+   * 宿主回执里的键顺序（normalizeModelProviders 构造顺序）与 DOM 采集顺序不同，
+   * 直接比会永远判"有改动"，于是保存成功后又被判成新改动、反复提交，面板看起来就是卡住。
+   */
+  function canonicalJson(value) {
+    if (value === null || typeof value !== 'object') { return JSON.stringify(value); }
+    if (Object.prototype.toString.call(value) === '[object Array]') {
+      var items = [];
+      for (var i = 0; i < value.length; i++) { items.push(canonicalJson(value[i])); }
+      return '[' + items.join(',') + ']';
+    }
+    var keys = [];
+    for (var key in value) {
+      if (Object.prototype.hasOwnProperty.call(value, key) && value[key] !== undefined) { keys.push(key); }
+    }
+    keys.sort();
+    var parts = [];
+    for (var k = 0; k < keys.length; k++) {
+      parts.push(JSON.stringify(keys[k]) + ':' + canonicalJson(value[keys[k]]));
+    }
+    return '{' + parts.join(',') + '}';
+  }
+
+  // --- [CUSTOM- 提供商分组（vac.modelProviders）---------------------------------
+  // 每个提供商一张卡片：名称 / id / 协议 / base URL / key（明文或环境变量名）/ 模型表。
+  // 值可含明文 key，只落跨 IDE 全局文件（宿主保证）；写入与模型列表同一套 CAS 回执。
+
+  function providerCard(provider, keyStatus) {
+    var card = NS.dom.el('div', 'settings-provider-card');
+    // 卡片没有 headers / env 的编辑控件：保存时原样带回去，别把 config.json 里手写的丢掉。
+    card.vacProviderSource = provider && typeof provider === 'object' ? provider : {};
+    var head = NS.dom.el('div', 'settings-provider-head');
+    var name = NS.dom.el('input', 'settings-text-input settings-provider-name');
+    name.type = 'text';
+    name.placeholder = 'Provider name';
+    name.value = provider && provider.name ? String(provider.name) : '';
+    head.appendChild(name);
+    var remove = NS.dom.el('button', 'settings-model-remove', '\\u00d7');
+    remove.type = 'button';
+    remove.title = 'Remove provider';
+    head.appendChild(remove);
+    card.appendChild(head);
+
+    var fields = NS.dom.el('div', 'settings-provider-fields');
+
+    function field(label, input) {
+      var wrap = NS.dom.el('label', 'settings-provider-field');
+      wrap.appendChild(NS.dom.el('span', 'settings-provider-field-label', label));
+      wrap.appendChild(input);
+      fields.appendChild(wrap);
+      return input;
+    }
+
+    var id = NS.dom.el('input', 'settings-text-input settings-provider-id');
+    id.type = 'text';
+    id.placeholder = 'deepseek';
+    id.value = provider && provider.id ? String(provider.id) : '';
+    field('Id', id);
+
+    var api = NS.dom.el('select', 'settings-select settings-provider-api');
+    var apis = [{ value: 'anthropic', label: 'anthropic (Claude)' }, { value: 'openai', label: 'openai (Codex, Responses)' }];
+    for (var a = 0; a < apis.length; a++) {
+      var opt = NS.dom.el('option', '', apis[a].label);
+      opt.setAttribute('value', apis[a].value);
+      if (provider && provider.apiType === apis[a].value) { opt.selected = true; }
+      api.appendChild(opt);
+    }
+    field('API', api);
+
+    var base = NS.dom.el('input', 'settings-text-input settings-provider-base');
+    base.type = 'text';
+    base.placeholder = 'https://api.example.com';
+    base.value = provider && provider.baseUrl ? String(provider.baseUrl) : '';
+    field('Base URL', base);
+
+    // [CUSTOM- 同一个网关往往同时提供 Anthropic 与 OpenAI 两种兼容端点：一份配置里
+    // 补上另一协议的地址（可选），Claude 与 Codex 就能共用同一个 key 与模型表。
+    var anthropicBase = NS.dom.el('input', 'settings-text-input settings-provider-anthropic-base');
+    anthropicBase.type = 'text';
+    anthropicBase.placeholder = 'https://api.example.com/anthropic';
+    anthropicBase.value = provider && provider.anthropicBaseUrl ? String(provider.anthropicBaseUrl) : '';
+    field('Anthropic base URL (optional)', anthropicBase);
+
+    var openaiBase = NS.dom.el('input', 'settings-text-input settings-provider-openai-base');
+    openaiBase.type = 'text';
+    openaiBase.placeholder = 'https://api.example.com/v1';
+    openaiBase.value = provider && provider.openaiBaseUrl ? String(provider.openaiBaseUrl) : '';
+    field('OpenAI base URL (optional)', openaiBase);
+
+    var key = NS.dom.el('input', 'settings-text-input settings-provider-key');
+    key.type = 'password';
+    key.placeholder = 'API key (plain text, stored in ~/.vac/config.json)';
+    key.value = provider && provider.apiKey ? String(provider.apiKey) : '';
+    // [CUSTOM- 密钥框默认掩码，右侧一颗"眼睛"按钮切换明文查看。
+    var keyWrap = NS.dom.el('div', 'settings-secret');
+    keyWrap.appendChild(key);
+    var reveal = NS.dom.el('button', 'settings-secret-toggle');
+    reveal.type = 'button';
+    reveal.setAttribute('aria-pressed', 'false');
+    reveal.title = 'Show key';
+    reveal.setAttribute('aria-label', 'Show key');
+    var eye = NS.icons && NS.icons.icon ? NS.icons.icon('eye', 'settings-secret-icon') : null;
+    if (eye) { reveal.appendChild(eye); } else { reveal.textContent = '\u25c9'; }
+    reveal.addEventListener('click', function (event) {
+      if (event && event.preventDefault) { event.preventDefault(); }
+      var show = key.type === 'password';
+      key.type = show ? 'text' : 'password';
+      reveal.setAttribute('aria-pressed', show ? 'true' : 'false');
+      reveal.title = show ? 'Hide key' : 'Show key';
+      reveal.setAttribute('aria-label', show ? 'Hide key' : 'Show key');
+      reveal.className = 'settings-secret-toggle' + (show ? ' on' : '');
+    });
+    keyWrap.appendChild(reveal);
+    field('API key', keyWrap);
+
+    var keyEnv = NS.dom.el('input', 'settings-text-input settings-provider-keyenv');
+    keyEnv.type = 'text';
+    keyEnv.placeholder = 'or environment variable name';
+    keyEnv.value = provider && provider.apiKeyEnv ? String(provider.apiKeyEnv) : '';
+    field('Key env', keyEnv);
+
+    card.appendChild(fields);
+
+    if (keyStatus && keyStatus !== 'plain' && keyStatus !== 'none') {
+      var hint = NS.dom.el('div', 'settings-provider-hint',
+        keyStatus === 'env'
+          ? 'Key taken from the environment variable (resolved).'
+          : 'Environment variable is not set in the VS Code process — the agent will start without a key.');
+      card.appendChild(hint);
+    }
+
+    var modelsHead = NS.dom.el('div', 'settings-model-head');
+    modelsHead.appendChild(NS.dom.el('span', '', ''));
+    modelsHead.appendChild(NS.dom.el('span', '', 'Model id'));
+    modelsHead.appendChild(NS.dom.el('span', '', 'Alias'));
+    modelsHead.appendChild(NS.dom.el('span', '', 'Description'));
+    modelsHead.appendChild(NS.dom.el('span', '', ''));
+    card.appendChild(modelsHead);
+
+    var list = NS.dom.el('div', 'settings-models');
+    var models = provider && Object.prototype.toString.call(provider.models) === '[object Array]' ? provider.models : [];
+    for (var m = 0; m < models.length; m++) { list.appendChild(modelRow(models[m])); }
+    card.appendChild(list);
+    installModelDrag(list);
+
+    var add = NS.dom.el('button', 'settings-action settings-model-add', 'Add model');
+    add.type = 'button';
+    add.addEventListener('click', function () {
+      var row = modelRow({ modelId: '', name: '', description: '' });
+      list.appendChild(row);
+      var first = row.querySelector ? row.querySelector('input') : null;
+      if (first && first.focus) { first.focus(); }
+    });
+    card.appendChild(add);
+
+    var touch = function () { queueProviderCommit(false); };
+    name.addEventListener('change', touch);
+    id.addEventListener('change', touch);
+    api.addEventListener('change', touch);
+    base.addEventListener('change', touch);
+    anthropicBase.addEventListener('change', touch);
+    openaiBase.addEventListener('change', touch);
+    key.addEventListener('change', touch);
+    keyEnv.addEventListener('change', touch);
+    remove.addEventListener('click', function () {
+      if (card.parentNode && card.parentNode.removeChild) { card.parentNode.removeChild(card); }
+      touch();
+    });
+    return card;
+  }
+
+  /** DOM 顺序即提供商顺序；空 id 的卡片留在本地（提交时宿主会丢掉，与模型行同一规矩）。 */
+  function collectProviders(root) {
+    var out = [];
+    var cards = root.querySelectorAll ? root.querySelectorAll('.settings-provider-card') : [];
+    for (var i = 0; i < cards.length; i++) {
+      var card = cards[i];
+      var pick = function (cls) {
+        var node = card.querySelector ? card.querySelector('.' + cls) : null;
+        return node ? String(node.value || '').trim() : '';
+      };
+      var id = pick('settings-provider-id');
+      if (!id) { continue; }
+      var provider = {
+        id: id,
+        name: pick('settings-provider-name') || id,
+        apiType: pick('settings-provider-api') || 'anthropic',
+        baseUrl: pick('settings-provider-base'),
+        models: collectModels(card)
+      };
+      var anthropicBase = pick('settings-provider-anthropic-base');
+      if (anthropicBase) { provider.anthropicBaseUrl = anthropicBase; }
+      var openaiBase = pick('settings-provider-openai-base');
+      if (openaiBase) { provider.openaiBaseUrl = openaiBase; }
+      var key = pick('settings-provider-key');
+      if (key) { provider.apiKey = key; }
+      var keyEnv = pick('settings-provider-keyenv');
+      if (keyEnv) { provider.apiKeyEnv = keyEnv; }
+      var source = card.vacProviderSource || {};
+      if (source.headers && typeof source.headers === 'object') { provider.headers = source.headers; }
+      if (source.env && typeof source.env === 'object') { provider.env = source.env; }
+      out.push(provider);
+    }
+    return out;
+  }
+
+  function providerRequestId() { return modelRequestId(); }
+
+  function setProviderStatus(kind, text) {
+    var p = providerCommit;
+    if (!p || !p.statusEl) { return; }
+    var el = p.statusEl;
+    NS.dom.clear(el);
+    el.className = 'settings-model-status' + (kind ? ' ' + kind : '');
+    el.hidden = !text;
+    if (!text) { return; }
+    el.appendChild(NS.dom.el('div', 'settings-model-status-text', text));
+    var actions = null;
+    var action = function (label, handler) {
+      if (!actions) {
+        actions = NS.dom.el('div', 'settings-model-status-actions');
+        el.appendChild(actions);
+      }
+      var button = NS.dom.el('button', 'settings-link', label);
+      button.type = 'button';
+      button.addEventListener('click', function (event) { handler(event); });
+      actions.appendChild(button);
+    };
+    if (kind === 'conflict') {
+      action('Reload', reloadProviderConflict);
+      action('Overwrite', overwriteProviderConflict);
+    } else if (kind === 'error') {
+      action('Retry', retryProviderError);
+      action('Discard', function () { discardProviderChanges(); });
+    }
+  }
+
+  function queueProviderCommit(force) {
+    var p = providerCommit;
+    if (!p) { return; }
+    p.pending = { value: collectProviders(p.root), force: force === true };
+    if (p.inFlight !== null || p.conflict || p.error) { return; }
+    flushProviderCommit();
+  }
+
+  function flushProviderCommit() {
+    var p = providerCommit;
+    if (!p || p.inFlight !== null || p.conflict || p.error) { return; }
+    var pending = p.pending;
+    if (!pending) { maybeCloseProviderEditor(); return; }
+    p.pending = null;
+    if (!pending.force && canonicalJson(pending.value) === p.valueSignature) {
+      setProviderStatus('', '');
+      maybeCloseProviderEditor();
+      return;
+    }
+    p.lastSent = pending.value;
+    p.inFlight = providerRequestId();
+    setProviderStatus('', 'Saving\\u2026');
+    NS.bridge.post({
+      type: 'setProviderList',
+      requestId: p.inFlight,
+      baseline: p.baseline,
+      value: pending.value,
+      force: pending.force === true
+    });
+  }
+
+  function applyProviderSync(sync) {
+    var p = providerCommit;
+    if (!p || !sync || sync.requestId !== p.inFlight) { return; }
+    p.inFlight = null;
+    if (sync.status === 'saved') {
+      if (typeof sync.baseline === 'string') { p.baseline = sync.baseline; }
+      var dropped = 0;
+      if (Object.prototype.toString.call(sync.providers) === '[object Array]') {
+        // "有没有改"的参照是**这次提交的值**（宿主已接受该请求），不是宿主归一化后的结果：
+        // 否则被宿主丢掉的条目会让 DOM 与参照永远不同，保存成功后又被判成新改动、反复提交。
+        p.valueSignature = canonicalJson(
+          p.lastSent !== null && p.lastSent !== undefined ? p.lastSent : sync.providers);
+        // 宿主会丢掉不合法的条目（空 id / 非 http baseUrl）。**绝不能重画卡片**：
+        // 用户正在编辑（刚点了 Add provider / Add model），重画会把还没保存的输入一起抹掉
+        // —— 用户看到的就是"编辑中突然刷新、前面的配置被覆盖"。
+        if (p.lastSent !== null && p.lastSent !== undefined) {
+          var kept = {};
+          for (var i = 0; i < sync.providers.length; i++) {
+            var entry = sync.providers[i];
+            if (entry && entry.id) { kept[String(entry.id)] = true; }
+          }
+          for (var j = 0; j < p.lastSent.length; j++) {
+            var sent = p.lastSent[j];
+            if (sent && sent.id && !kept[String(sent.id)]) { dropped++; }
+          }
+          // 队列里那份快照就是刚提交、已被宿主处理掉的那个：它已经不代表屏幕上的卡片了。
+          if (p.pending && canonicalJson(p.pending.value) === canonicalJson(p.lastSent)) { p.pending = null; }
+        }
+        p.lastSent = null;
+      }
+      p.conflict = false;
+      p.conflictProviders = null;
+      p.conflictBaseline = null;
+      p.error = null;
+      setProviderStatus('', '');
+      flushProviderCommit();
+      maybeCloseProviderEditor();
+      if (dropped > 0 && providerCommit === p && p.inFlight === null && !p.pending) {
+        setProviderStatus('warn', 'Saved. ' + dropped + ' provider(s) were not saved — ids must be '
+          + 'unique per protocol (one anthropic and one openai entry may share an id), and the base '
+          + 'URL must be an http(s) address.');
+      }
+      return;
+    }
+    if (sync.status === 'conflict') {
+      p.conflict = true;
+      p.conflictProviders = Object.prototype.toString.call(sync.providers) === '[object Array]' ? sync.providers : [];
+      p.conflictBaseline = typeof sync.baseline === 'string' ? sync.baseline : '';
+      setProviderStatus('conflict',
+        (sync.message || 'Model providers changed elsewhere.')
+        + ' Reload the current list or overwrite it with your changes.');
+      return;
+    }
+    p.error = sync.message || 'Could not save model providers.';
+    setProviderStatus('error', 'Could not save model providers: ' + p.error);
+  }
+
+  function renderProviderCards(value) {
+    var p = providerCommit;
+    if (!p) { return; }
+    NS.dom.clear(p.root);
+    var list = Object.prototype.toString.call(value) === '[object Array]' ? value : [];
+    var status = p.keyStatus || {};
+    for (var i = 0; i < list.length; i++) {
+      var entry = list[i];
+      p.root.appendChild(providerCard(entry, status[String(entry && entry.id)]));
+    }
+  }
+
+  function reloadProviderConflict() {
+    var p = providerCommit;
+    if (!p) { return; }
+    if (p.conflictBaseline) { p.baseline = p.conflictBaseline; }
+    var providers = p.conflictProviders || [];
+    p.valueSignature = canonicalJson(providers);
+    p.conflict = false;
+    p.conflictProviders = null;
+    p.conflictBaseline = null;
+    p.error = null;
+    p.pending = null;
+    renderProviderCards(providers);
+    setProviderStatus('', '');
+    maybeCloseProviderEditor();
+  }
+
+  function overwriteProviderConflict() {
+    var p = providerCommit;
+    if (!p) { return; }
+    if (p.conflictBaseline) { p.baseline = p.conflictBaseline; }
+    p.conflict = false;
+    p.conflictProviders = null;
+    p.conflictBaseline = null;
+    p.error = null;
+    p.pending = { value: collectProviders(p.root), force: true };
+    setProviderStatus('', '');
+    flushProviderCommit();
+  }
+
+  function retryProviderError() {
+    var p = providerCommit;
+    if (!p) { return; }
+    p.error = null;
+    p.pending = { value: collectProviders(p.root), force: false };
+    setProviderStatus('', '');
+    flushProviderCommit();
+  }
+
+  function discardProviderChanges(onDone) {
+    var p = providerCommit;
+    if (!p) { if (onDone) { onDone(); } return; }
+    var dirty = canonicalJson(collectProviders(p.root)) !== p.valueSignature;
+    var finish = function () {
+      if (providerCommit === p) { hideEditor(); }
+      if (onDone) { onDone(); }
+    };
+    if (!dirty) { finish(); return; }
+    var message = 'Discard your unsaved provider changes?';
+    if (NS.popover && typeof NS.popover.confirm === 'function') {
+      NS.popover.confirm({
+        message: message,
+        confirmLabel: 'Discard',
+        danger: true,
+        onConfirm: finish
+      });
+      return;
+    }
+    if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+      if (window.confirm(message)) { finish(); }
+      return;
+    }
+    setProviderStatus('error', 'Could not show a discard confirmation. Your local changes were kept.');
+  }
+
+  function maybeCloseProviderEditor() {
+    var p = providerCommit;
+    if (!p || !p.closeAfterSave) { return; }
+    if (p.inFlight !== null || p.conflict || p.error) { return; }
+    var local = canonicalJson(collectProviders(p.root));
+    if (local !== p.valueSignature) {
+      p.pending = { value: collectProviders(p.root), force: false };
+      flushProviderCommit();
+      return;
+    }
+    hideEditor();
+  }
+
+  /** 提供商分组子面板：卡片列表 + Add provider + Done。 */
+  function openProviderEditor(item) {
+    if (!subOverlay || !subBody) { return; }
+    modelCommit = null;
+    modelDragRow = null;
+    if (subTitle) { subTitle.textContent = item.label || item.key; }
+    NS.dom.clear(subBody);
+    var editor = NS.dom.el('div', 'settings-editor');
+    if (item.description) {
+      editor.appendChild(NS.dom.el('div', 'settings-editor-intro', item.description));
+    }
+    var root = NS.dom.el('div', 'settings-providers');
+    editor.appendChild(root);
+    var statusEl = NS.dom.el('div', 'settings-model-status');
+    statusEl.hidden = true;
+    statusEl.setAttribute('role', 'status');
+    statusEl.setAttribute('aria-live', 'polite');
+    editor.appendChild(statusEl);
+
+    providerCommit = {
+      key: item.key,
+      item: item,
+      root: root,
+      statusEl: statusEl,
+      keyStatus: item.providerKeyStatus || {},
+      baseline: typeof item.providerBaseline === 'string' ? item.providerBaseline : '',
+      valueSignature: canonicalJson(Object.prototype.toString.call(item.value) === '[object Array]' ? item.value : []),
+      lastSent: null,
+      inFlight: null,
+      pending: null,
+      conflict: false,
+      conflictProviders: null,
+      conflictBaseline: null,
+      error: null,
+      closeAfterSave: false
+    };
+    renderProviderCards(item.value);
+
+    var add = NS.dom.el('button', 'settings-action settings-provider-add', 'Add provider');
+    add.type = 'button';
+    add.addEventListener('click', function () {
+      var card = providerCard({ id: '', name: '', apiType: 'anthropic', baseUrl: '', models: [] });
+      root.appendChild(card);
+      var first = card.querySelector ? card.querySelector('.settings-provider-id') : null;
+      if (first && first.focus) { first.focus(); }
+    });
+    editor.appendChild(add);
+
+    var footer = NS.dom.el('div', 'settings-editor-footer');
+    var done = NS.dom.el('button', 'settings-action', 'Done');
+    done.type = 'button';
+    done.addEventListener('click', closeEditor);
+    footer.appendChild(done);
+    editor.appendChild(footer);
+
+    subBody.appendChild(editor);
+    subOverlay.hidden = false;
+    if (subClose && subClose.focus) { subClose.focus(); }
   }
 
   function init() {

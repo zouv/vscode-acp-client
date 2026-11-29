@@ -14,8 +14,24 @@ export interface AgentProfile {
   readonly messageFork: boolean;
   /** Accepts extra model ids via `_meta.extraModels`. */
   readonly customModels: boolean;
-  /** Extra `_meta` merged into session/new | load | resume requests. */
-  sessionMeta(opts: { customModelIds: readonly string[] }): Record<string, unknown> | undefined;
+  /**
+   * Extra `_meta` merged into session/new | load | resume requests. `routingEnv` is the
+   * provider env of a derived connection that must travel with every session (Claude only).
+   */
+  sessionMeta(opts: SessionMetaOptions): Record<string, unknown> | undefined;
+}
+
+export interface SessionMetaOptions {
+  customModelIds: readonly string[];
+  routingEnv?: Record<string, string>;
+}
+
+function extraModelsMeta(customModelIds: readonly string[]): Record<string, unknown> {
+  return customModelIds.length > 0 ? { extraModels: [...customModelIds] } : {};
+}
+
+function orUndefined(meta: Record<string, unknown>): Record<string, unknown> | undefined {
+  return Object.keys(meta).length > 0 ? meta : undefined;
 }
 
 const claudeProfile: AgentProfile = {
@@ -25,8 +41,12 @@ const claudeProfile: AgentProfile = {
   nesting: 'claude-code',
   messageFork: true,
   customModels: true,
-  sessionMeta({ customModelIds }) {
-    return customModelIds.length > 0 ? { extraModels: [...customModelIds] } : undefined;
+  sessionMeta({ customModelIds, routingEnv }) {
+    // The settings tier wins over `~/.claude/settings.json`, which applies after the process env.
+    const routing = routingEnv && Object.keys(routingEnv).length > 0
+      ? { claudeCode: { options: { env: { ...routingEnv }, settings: { env: { ...routingEnv }, apiKeyHelper: '' } } } }
+      : {};
+    return orUndefined({ ...extraModelsMeta(customModelIds), ...routing });
   },
 };
 
@@ -38,7 +58,7 @@ const codexProfile: AgentProfile = {
   messageFork: true,
   customModels: true,
   sessionMeta({ customModelIds }) {
-    return customModelIds.length > 0 ? { extraModels: [...customModelIds] } : undefined;
+    return orUndefined(extraModelsMeta(customModelIds));
   },
 };
 

@@ -162,11 +162,53 @@ export const modelOrderClient = `
     return copy;
   }
 
+  // --- [CUSTOM- 按提供商分组的模型值 -----------------------------------------
+  // 草稿页的模型菜单按提供商分组；值编码成 'vac-provider:<providerId>:<modelId>'，
+  // 选中它就等于"这条消息要建的会话走这个提供商"（提供商在创建时锁定）。
+  var PROVIDER_PREFIX = 'vac-provider:';
+
+  function encodeProviderModel(providerId, modelId) {
+    return PROVIDER_PREFIX + String(providerId) + ':' + String(modelId);
+  }
+
+  function decodeProviderModel(value) {
+    var text = String(value === undefined || value === null ? '' : value);
+    if (text.indexOf(PROVIDER_PREFIX) !== 0) { return null; }
+    var rest = text.slice(PROVIDER_PREFIX.length);
+    var colon = rest.indexOf(':');
+    if (colon <= 0) { return null; }
+    var providerId = rest.slice(0, colon);
+    var modelId = rest.slice(colon + 1);
+    if (!providerId || !modelId) { return null; }
+    return { providerId: providerId, modelId: modelId };
+  }
+
+  /** 提供商列表里查一个模型（编码值专用）；找不到返回 null。 */
+  function providerModelOf(providers, value) {
+    var decoded = decodeProviderModel(value);
+    var list = Object.prototype.toString.call(providers) === '[object Array]' ? providers : [];
+    if (!decoded) { return null; }
+    for (var i = 0; i < list.length; i++) {
+      if (!list[i] || String(list[i].id) !== decoded.providerId) { continue; }
+      var models = Object.prototype.toString.call(list[i].models) === '[object Array]' ? list[i].models : [];
+      for (var j = 0; j < models.length; j++) {
+        if (models[j] && String(models[j].modelId) === decoded.modelId) {
+          return { provider: list[i], model: models[j] };
+        }
+      }
+      return null;
+    }
+    return null;
+  }
+
   NS.modelOrder = {
     rankMap: rankMap,
     orderEntries: orderEntries,
     orderOption: orderOption,
-    withCustomModels: withCustomModels
+    withCustomModels: withCustomModels,
+    encodeProviderModel: encodeProviderModel,
+    decodeProviderModel: decodeProviderModel,
+    providerModelOf: providerModelOf
   };
 })(window.__vac = window.__vac || {});
 `;

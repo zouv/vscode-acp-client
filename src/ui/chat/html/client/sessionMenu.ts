@@ -63,6 +63,8 @@ export const sessionMenuClient = `
   // the list (null = it showed none). It is what gates the default filter: the match
   // itself is still the host's 'current' mark, never a client-side path comparison.
   var askedCwd = null;
+  // [CUSTOM- 这次历史列表是给哪个 agent 要的（见 open()）。
+  var askedAgent = null;
   // [CUSTOM- Directories whose disk supplement has already been requested
   // (keyed by dirKey), so filtering back and forth does not re-scan the same folder.
   var supplementedDirs = {};
@@ -392,7 +394,10 @@ export const sessionMenuClient = `
     supplementedDirs[key] = true;
     var cwd = cwdForKey(key);
     if (!cwd) { return; }
-    NS.bridge.post({ type: 'supplementHistory', cwd: cwd });
+    var supplement = { type: 'supplementHistory', cwd: cwd };
+    var supplementAgent = NS.tabs && NS.tabs.currentAgent ? NS.tabs.currentAgent() : null;
+    if (supplementAgent) { supplement.agentName = supplementAgent; }
+    NS.bridge.post(supplement);
   }
 
   /** Merge a supplement into the list already shown (does not reset the filter). */
@@ -505,7 +510,8 @@ export const sessionMenuClient = `
       var row = NS.dom.el('button', 'outline-item');
       row.type = 'button';
       row.setAttribute('data-open-session', item.sessionId);
-      row.setAttribute('data-open-agent', (message && message.agentName) || '');
+      // [CUSTOM- 行自带所属连接名（提供商连接 agent@providerId）；没有就退回列表的 agent。
+      row.setAttribute('data-open-agent', item.agentName || (message && message.agentName) || '');
       // [CUSTOM- Carry the session's OWN directory back to the host.
       // The list spans directories (it is the agent's, not this workspace's), and
       // without this the host had nothing to tell the agent but the current
@@ -652,8 +658,14 @@ export const sessionMenuClient = `
     // session it is the button up there — not the host's bookkeeping — that says which
     // directory the user is looking at.
     askedCwd = NS.tabs && NS.tabs.currentCwd ? NS.tabs.currentCwd() : null;
+    // [CUSTOM- 也得说清"现在看的是谁的会话"：草稿页的 agent 与宿主上次聚焦的会话可能不同，
+    // 不带 agentName 时宿主会按后者列，于是选了 Claude 却看到 Codex 的历史（图标也对不上）。
+    askedAgent = NS.tabs && NS.tabs.currentAgent ? NS.tabs.currentAgent() : null;
     render();
-    NS.bridge.post({ type: 'listHistory', cwd: askedCwd || undefined });
+    var ask = { type: 'listHistory', cwd: askedCwd || undefined };
+    // 只有真知道时才带上（旧宿主/桩 DOM 不认这个字段，原消息形状保持不变）。
+    if (askedAgent) { ask.agentName = askedAgent; }
+    NS.bridge.post(ask);
   }
 
   function close() {

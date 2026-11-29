@@ -11,6 +11,10 @@ export const tabsClient = `
   // [CUSTOM- 默认 Agent（vac.defaultAgent）的页签栏图标与下拉。
   var defaultAgentBtn = null;
   var defaultAgentMenu = null;
+  // [CUSTOM- 草稿页地址栏上的 **Agent 切换**菜单（点品牌图标弹出；会话开始后图标不可点）。
+  var draftAgentMenu = null;
+  var draftAgentAnchor = null;
+  var draftAgentDraftId = null;
   var tipEl = null;
   var cwdBtn = null;
 
@@ -428,6 +432,7 @@ export const tabsClient = `
     stripEl = NS.dom.qs('tabStrip');
     defaultAgentBtn = NS.dom.qs('defaultAgentBtn');
     defaultAgentMenu = NS.dom.qs('defaultAgentMenu');
+    draftAgentMenu = NS.dom.qs('draftAgentMenu');
     cwdBtn = NS.dom.qs('cwdBtn');
     // [CUSTOM- 会话 tab / 目录图标的悬停提示要**分色**（SessionId、State 用灰色），
     // 原生 title 做不到分段着色 —— 用一条自绘的浮层（2026-10-27）。
@@ -472,7 +477,7 @@ export const tabsClient = `
       });
     }
     // 点菜单外任意处收起（菜单项自己的 click 会 stopPropagation）。
-    document.addEventListener('click', function () { closeDefaultAgentMenu(); });
+    document.addEventListener('click', function () { closeDefaultAgentMenu(); closeDraftAgentMenu(); });
     document.addEventListener('scroll', function (event) {
       // A long menu scrolls itself; that must not dismiss it. Any other scroll
       // moves the anchor (or the panel) and closes it. [CUSTOM- …except the
@@ -482,9 +487,11 @@ export const tabsClient = `
       hideTip();
       var insideMenu = !!(defaultAgentMenu && event && event.target
         && defaultAgentMenu.contains && defaultAgentMenu.contains(event.target));
-      if (!insideMenu) { closeDefaultAgentMenu(); }
+      if (!insideMenu) { closeDefaultAgentMenu(); closeDraftAgentMenu(); }
     }, true);
-    window.addEventListener('resize', function () { hideTip(); closeDefaultAgentMenu(); updateDensity(); });
+    window.addEventListener('resize', function () {
+      hideTip(); closeDefaultAgentMenu(); closeDraftAgentMenu(); updateDensity();
+    });
 
     // [CUSTOM- The tablist keyboard contract: arrows move the
     // selection, Delete closes. Needed because the roving tabindex deliberately
@@ -1289,7 +1296,7 @@ export const tabsClient = `
    * 按钮里，图标紧贴路径、不额外占宽度 —— 读起来是"这个 agent 在这个目录"，而不是两个控件。
    * 图标 aria-hidden：可读名称走按钮自己的 aria-label/title（含 agent 名）。
    */
-  function renderCwd(text, title, agentName) {
+  function renderCwd(text, title, agentName, agentTip, pickDraftId) {
     NS.dom.clear(cwdBtn);
     var kind = agentName ? agentKindOf(agentName) : null;
     var glyph = kind ? agentGlyph(kind, 'session-agent-icon') : null;
@@ -1298,7 +1305,33 @@ export const tabsClient = `
       badge.setAttribute('aria-hidden', 'true');
       badge.appendChild(glyph);
       cwdBtn.appendChild(badge);
-      if (agentName) { title = (title ? title + '\\n' : '') + 'Agent: ' + agentName; }
+      if (agentTip) {
+        badge.title = agentTip;
+        title = (title ? title + '\\n' : '') + agentTip;
+      }
+      // [CUSTOM- 草稿页：图标即 Agent 切换入口（点它弹列表）。会话开始后不可点 ——
+      // provider / agent 在创建时锁定，换 agent 只能新建会话。
+      if (pickDraftId) {
+        // [CUSTOM- 一颗小三角：只看图标看不出"这里能点开一个列表"，加上它就明显了。
+        var caret = NS.icons && NS.icons.icon ? NS.icons.icon('chevron', 'session-agent-caret') : null;
+        if (caret) { badge.appendChild(caret); }
+        badge.setAttribute('aria-hidden', 'false');
+        badge.setAttribute('role', 'button');
+        badge.setAttribute('tabindex', '0');
+        badge.setAttribute('aria-label', agentTip || 'Agent');
+        badge.setAttribute('data-agent-pick', '');
+        var open = function (event) {
+          // 地址栏本身点开目录抽屉：切换 Agent 不能顺带把抽屉也打开。
+          if (event && event.stopPropagation) { event.stopPropagation(); }
+          if (event && event.preventDefault) { event.preventDefault(); }
+          openDraftAgentMenu(badge, pickDraftId);
+        };
+        badge.addEventListener('click', open);
+        badge.addEventListener('keydown', function (event) {
+          if (!event || (event.key !== 'Enter' && event.key !== ' ')) { return; }
+          open(event);
+        });
+      }
     }
     cwdBtn.appendChild(NS.dom.el('span', 'session-title-text', text));
     cwdBtn.title = title || '';
@@ -1322,7 +1355,10 @@ export const tabsClient = `
     }
     cwdBtn.hidden = false;
     cwdBtn.disabled = false;
-    renderCwd(summary.cwd || '', summary.cwd || '', summary.agentName);
+    renderCwd(summary.cwd || '', summary.cwd || '', summary.agentName,
+      summary.agentName
+        ? 'Agent: ' + summary.agentName + ' (fixed for this session \u2014 start a new session to switch)'
+        : null);
   }
 
   /**
@@ -1358,7 +1394,95 @@ export const tabsClient = `
     // [CUSTOM- 2026-11-22] 草稿还没有会话，用它的目标 agent（默认 agent）显示图标。
     var draftAgent = draft && draft.agentName ? draft.agentName : state.defaultAgent;
     renderCwd(draft && draft.cwd ? draft.cwd : defaultCwdLabel(),
-      'This session will be created in this directory\\n(not created yet)', draftAgent);
+      'This session will be created in this directory\\n(not created yet)', draftAgent,
+      draftAgent ? 'Agent: ' + draftAgent + ' (click to change for this new session)' : null,
+      draft ? draft.draftId : null);
+  }
+
+  /**
+   * [CUSTOM- 地址栏此刻**显示的是哪个 agent**：草稿用它的目标 agent，会话用它的 agent，
+   * 空态用默认 agent。会话历史抽屉必须问这个值 —— 否则宿主拿"上一次聚焦的会话"去列，
+   * 用户在草稿页选了 Claude 却看到 Codex 的历史（图标也跟着对不上）。
+   */
+  function currentAgent() {
+    var i;
+    for (i = 0; i < state.drafts.length; i++) {
+      if (state.drafts[i].draftId === state.focusedDraftId) {
+        return state.drafts[i].agentName || state.defaultAgent || null;
+      }
+    }
+    for (i = 0; i < state.sessions.length; i++) {
+      if (state.sessions[i].sessionId === state.focusedId) { return state.sessions[i].agentName || null; }
+    }
+    return state.defaultAgent || null;
+  }
+
+  function closeDraftAgentMenu() {
+    if (draftAgentMenu) { draftAgentMenu.className = 'picker-menu default-agent-menu'; }
+    draftAgentAnchor = null;
+    draftAgentDraftId = null;
+  }
+
+  /** Fixed-position dropdown under the address-bar badge (the bar itself is not clipped). */
+  function placeDraftAgentMenu(anchor) {
+    if (!draftAgentMenu || !anchor || !anchor.getBoundingClientRect) { return; }
+    if (!draftAgentMenu.getBoundingClientRect) { return; }
+    var rect = anchor.getBoundingClientRect();
+    var box = draftAgentMenu.getBoundingClientRect();
+    var viewportWidth = window.innerWidth || 800;
+    var viewportHeight = window.innerHeight || 600;
+    var width = box.width || 240;
+    var height = box.height || 0;
+    var left = Math.max(4, Math.min(rect.left, viewportWidth - width - 8));
+    var top = rect.bottom + 4;
+    if (height > 0 && top + height > viewportHeight - 8) { top = Math.max(8, rect.top - height - 4); }
+    draftAgentMenu.style.left = left + 'px';
+    draftAgentMenu.style.top = top + 'px';
+  }
+
+  function renderDraftAgentMenu() {
+    if (!draftAgentMenu) { return; }
+    NS.dom.clear(draftAgentMenu);
+    draftAgentMenu.appendChild(NS.dom.el('div', 'picker-title', 'Agent for this new session'));
+    var current = currentAgent();
+    for (var i = 0; i < state.agentChoices.length; i++) {
+      (function (choice) {
+        var active = choice.name === current;
+        var item = NS.dom.el('button', 'picker-item' + (active ? ' active' : ''), '');
+        item.type = 'button';
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', active ? 'true' : 'false');
+        var glyph = NS.icons && NS.icons.icon
+          ? NS.icons.icon(agentIconKind(choice.kind), 'picker-icon')
+          : null;
+        if (glyph) { item.appendChild(glyph); }
+        var body = NS.dom.el('span', 'picker-item-body');
+        body.appendChild(NS.dom.el('span', 'picker-item-label', choice.name));
+        body.appendChild(NS.dom.el('span', 'picker-item-desc', agentDescription(choice.name)));
+        item.appendChild(body);
+        if (active) {
+          var check = NS.icons && NS.icons.icon ? NS.icons.icon('check', 'picker-check') : null;
+          if (check) { item.appendChild(check); }
+        }
+        item.addEventListener('click', function (event) {
+          event.stopPropagation();
+          var draftId = draftAgentDraftId;
+          closeDraftAgentMenu();
+          if (draftId && NS.draft && NS.draft.setAgent) { NS.draft.setAgent(draftId, choice.name); }
+        });
+        draftAgentMenu.appendChild(item);
+      })(state.agentChoices[i]);
+    }
+  }
+
+  function openDraftAgentMenu(anchor, draftId) {
+    if (!draftAgentMenu || !anchor) { return; }
+    closeDefaultAgentMenu();
+    draftAgentAnchor = anchor;
+    draftAgentDraftId = draftId;
+    draftAgentMenu.className = 'picker-menu default-agent-menu open';
+    renderDraftAgentMenu();
+    placeDraftAgentMenu(anchor);
   }
 
   /** [CUSTOM- 2026-11-22] Re-render the focused draft header (its agent just changed). */
@@ -1522,6 +1646,8 @@ export const tabsClient = `
     focusFirstSession: focusFirstSession,
     // [CUSTOM- The history picker's filter default comes from here.
     currentCwd: currentCwd,
+    // [CUSTOM- 地址栏显示的 agent（会话历史必须按它列，否则草稿页会列出别的 agent 的历史）。
+    currentAgent: currentAgent,
     // [CUSTOM- 手工 tab 顺序：宿主 globalState 那份，随 uiPrefs 消息到达。
     applyPrefs: applyPrefs,
     // [CUSTOM- 空态地址栏显示的那份默认目录（随 boot 消息到达）。

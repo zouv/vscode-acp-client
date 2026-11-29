@@ -100,6 +100,11 @@ export class SessionHistoryStore {
     return this.entries.get(keyOf(agentName, sessionId));
   }
 
+  /** Every connection name that has history rows (configured agents and provider connections). */
+  agentNames(): string[] {
+    return Array.from(new Set(Array.from(this.entries.values(), e => e.agentName)));
+  }
+
   /** Distinct directories this agent's sessions used, most recently active first. */
   recentDirectories(agentName: string): string[] {
     const seen = new Set<string>();

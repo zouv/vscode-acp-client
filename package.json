@@ -2,7 +2,7 @@
   "name": "vscode-acp-client",
   "displayName": "VAC - Agent Client for VS Code",
   "description": "Chat with Claude Code and Codex inside VS Code through the Agent Client Protocol (ACP): multi-session chat, permissions, forms, usage dashboard.",
-  "version": "1.19.3",
+  "version": "1.20.0",
   "publisher": "zouv",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -419,6 +419,73 @@
           },
           "default": [],
           "description": "User-defined models injected into the agent's model list via the ACP '_meta.extraModels' field at session creation, so they appear in the model dropdown. Claude and the bundled zouv/codex-acp fork support this; the official Codex package ignores it. Picking a model still sends its modelId to the agent; whether it takes effect is up to the agent. The chat Settings panel stores them in the cross-IDE global config (~/.vac/config.json); a value here overrides it for this IDE."
+        },
+        "vac.modelProviders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "Stable identifier (letters, digits, '-' and '_'); sessions remember it."
+              },
+              "name": {
+                "type": "string",
+                "description": "Display name of the group in the model picker."
+              },
+              "apiType": {
+                "type": "string",
+                "enum": ["anthropic", "openai"],
+                "description": "Wire protocol: 'anthropic' providers serve Claude agents, 'openai' (Responses API) providers serve Codex."
+              },
+              "baseUrl": {
+                "type": "string",
+                "description": "Absolute http(s) base URL of the provider for the protocol in apiType."
+              },
+              "anthropicBaseUrl": {
+                "type": "string",
+                "description": "Optional Anthropic-compatible endpoint, so the same provider (one key, one model list) can also serve Claude agents."
+              },
+              "openaiBaseUrl": {
+                "type": "string",
+                "description": "Optional OpenAI-compatible endpoint, so the same provider (one key, one model list) can also serve Codex agents."
+              },
+              "apiKey": {
+                "type": "string",
+                "description": "API key in plain text. Kept in the cross-IDE global config (~/.vac/config.json), never in settings.json."
+              },
+              "apiKeyEnv": {
+                "type": "string",
+                "description": "Environment variable name to read the key from, used when apiKey is empty."
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": { "type": "string" },
+                "description": "Extra HTTP headers sent to the provider."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": { "type": "string" },
+                "description": "Extra environment variables for the agent process (e.g. ANTHROPIC_DEFAULT_SONNET_MODEL)."
+              },
+              "models": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "modelId": { "type": "string" },
+                    "name": { "type": "string" },
+                    "description": { "type": "string" }
+                  },
+                  "required": ["modelId"]
+                },
+                "description": "Models this provider offers; the first one is the default for a new session."
+              }
+            },
+            "required": ["id", "apiType", "baseUrl"]
+          },
+          "default": [],
+          "description": "Providers grouped by API key and base URL, each with its own models. A session picks its provider when it is created (Claude uses the anthropic endpoint, Codex the openai one); the choice is fixed for the life of the session. One provider may declare both endpoints, so a gateway configured once serves both agent kinds. Stored in the cross-IDE global config (~/.vac/config.json). Configure it from the chat Settings panel; a value here overrides it for this IDE."
         },
         "vac.dashboard.enabled": {
           "type": "boolean",

@@ -56,6 +56,26 @@ describe('agent profiles', () => {
     expect(profileFor('codex').sessionMeta({ customModelIds: [] })).toBeUndefined();
   });
 
+  it('sends the provider routing env with Claude sessions, in the settings tier too', () => {
+    const env = { ANTHROPIC_BASE_URL: 'https://acme.example', ANTHROPIC_AUTH_TOKEN: 'k' };
+    const meta = profileFor('claude').sessionMeta({ customModelIds: ['m'], routingEnv: env }) as Record<string, any>;
+    expect(meta.extraModels).toEqual(['m']);
+    // The process env alone loses to ~/.claude/settings.json, so the settings tier repeats it.
+    expect(meta.claudeCode.options.env).toEqual(env);
+    expect(meta.claudeCode.options.settings.env).toEqual(env);
+    expect(meta.claudeCode.options.settings.apiKeyHelper).toBe('');
+  });
+
+  it('Codex ignores the routing env (it is bonded to the process at startup)', () => {
+    const meta = profileFor('codex').sessionMeta({ customModelIds: [], routingEnv: { A: 'b' } });
+    expect(meta).toBeUndefined();
+  });
+
+  it('reports meta only when there is something to send', () => {
+    expect(profileFor('claude').sessionMeta({ customModelIds: [], routingEnv: {} })).toBeUndefined();
+    expect(profileFor('generic').sessionMeta({ customModelIds: ['x'], routingEnv: { A: 'b' } })).toBeUndefined();
+  });
+
   it('only Claude reads its transcripts and nests tool calls', () => {
     expect(profileFor('claude')).toMatchObject({ transcriptStore: 'claude', nesting: 'claude-code' });
     expect(profileFor('codex')).toMatchObject({ transcriptStore: null, nesting: 'flat' });

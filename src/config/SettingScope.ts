@@ -22,6 +22,13 @@ export const CONFIG_SETTING_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * [CUSTOM- 只认跨 IDE 全局文件的键：`vac.modelProviders` 可含明文 API key，读写都钉在
+ * `~/.vac/config.json`（Settings 面板写入层因此永远是 global）。工作区/用户层里的同名值
+ * 一律忽略，避免"面板显示 X、实际路由用 Y"的两份真相，也避免 key 跟着 `.vscode/` 提交。
+ */
+export const GLOBAL_ONLY_SETTING_KEYS: ReadonlySet<string> = new Set(['vac.modelProviders']);
+
+/**
  * [CUSTOM- 2026-11-13] VS Code scopes `getConfiguration('vac').inspect/update`
  * keys to the section: passing the full key turns `vac.foo` into `vac.vac.foo`
  * ("not a registered configuration"). Our setting items and the global config
@@ -34,13 +41,16 @@ export function configurationKey(key: string): string {
 export function resolveSetting(key: string, defaultScope: 'global' | 'ide'): SettingSource {
   const inspect = vscode.workspace.getConfiguration('vac').inspect(configurationKey(key));
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+  // Global-only keys show no IDE layers: an override there would be ignored by the routing anyway.
+  const ideValue = GLOBAL_ONLY_SETTING_KEYS.has(key) ? undefined : inspect?.workspaceValue;
+  const userValue = GLOBAL_ONLY_SETTING_KEYS.has(key) ? undefined : inspect?.globalValue;
   const layers: SettingLayerInfo[] = [
     {
       layer: 'workspace',
-      value: inspect?.workspaceValue,
+      value: ideValue,
       file: folder ? join(folder, '.vscode', 'settings.json') : '.vscode/settings.json',
     },
-    { layer: 'user', value: inspect?.globalValue, file: 'User settings.json' },
+    { layer: 'user', value: userValue, file: 'User settings.json' },
     { layer: 'global', value: GLOBAL_SETTING_KEYS.has(key) ? getGlobalValue(key) : undefined, file: globalSettingsPath() },
     { layer: 'default', value: inspect?.defaultValue, file: 'package.json' },
   ];

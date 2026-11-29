@@ -25,8 +25,11 @@ export interface SettingSource {
   layers: SettingLayerInfo[];
 }
 
-/** 允许写进跨 IDE 文件的键。密钥类配置永远不进这里。 */
-export const GLOBAL_SETTING_KEYS: ReadonlySet<string> = new Set(['vac.customModels']);
+/**
+ * 允许写进跨 IDE 文件的键。`vac.modelProviders` 可含明文 API key（用户选择），所以它只存在
+ * 这个文件里、不进 settings.json（不会随 `.vscode/` 提交），文件按 0600 写。
+ */
+export const GLOBAL_SETTING_KEYS: ReadonlySet<string> = new Set(['vac.customModels', 'vac.modelProviders']);
 
 export function vacHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.VAC_HOME || join(homedir(), '.vac');
@@ -87,7 +90,7 @@ function writeGlobal(key: string, value: unknown): void {
   const file = globalSettingsPath();
   mkdirSync(dirname(file), { recursive: true });
   const temp = `${file}.tmp`;
-  writeFileSync(temp, `${JSON.stringify({ version: 1, values }, null, 2)}\n`, 'utf8');
+  writeFileSync(temp, `${JSON.stringify({ version: 1, values }, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 });
   renameSync(temp, file);
 }
 

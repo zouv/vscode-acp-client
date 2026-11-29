@@ -5,6 +5,7 @@
 // 对方的 compare-and-set 基线判成冲突。写失败不得卡住队列，后续提交仍要执行（各自
 // 收到自己的成功/失败回执）。
 import { customModelSignature } from './CustomModelList';
+import { normalizeModelProviders } from './ModelProviders';
 
 export class SerialTaskQueue {
   private tail: Promise<void> = Promise.resolve();
@@ -41,4 +42,21 @@ export function modelListBaselineMatches(
   rawValue: unknown,
 ): boolean {
   return baseline === modelListBaseline(effective, writeTarget, rawValue);
+}
+
+/**
+ * [CUSTOM- 同一条 CAS 规则，用于提供商分组列表（`vac.modelProviders`，可含明文 key，
+ * 只存跨 IDE 全局文件）。签名走归一化后的完整提供商数组。
+ */
+export function providerListBaseline(effective: string, writeTarget: string, rawValue: unknown): string {
+  return `${effective}|${writeTarget}|${JSON.stringify(normalizeModelProviders(rawValue))}`;
+}
+
+export function providerListBaselineMatches(
+  baseline: string,
+  effective: string,
+  writeTarget: string,
+  rawValue: unknown,
+): boolean {
+  return baseline === providerListBaseline(effective, writeTarget, rawValue);
 }

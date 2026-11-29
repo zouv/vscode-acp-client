@@ -2,7 +2,7 @@ import type { AgentCapabilities } from '@agentclientprotocol/sdk';
 
 import { abortable } from '../utils/Abortable';
 import { DeadlineExceededError, withDeadline } from '../utils/AsyncDeadline';
-import { getAgentConfigs } from '../config/AgentConfig';
+import { getAgentConfig } from '../config/AgentConfig';
 import type { AgentManager } from './AgentManager';
 import type { ConnectionInfo, ConnectionManager } from './ConnectionManager';
 import type { AgentCapabilitySummary } from './types';
@@ -52,6 +52,8 @@ export class AgentConnector {
   private disposed = false;
   private readonly capabilityCache = new Map<string, AgentCapabilitySummary>();
   private readonly queues = new Map<string, Promise<unknown>>();
+  /** The launch config each running process was spawned with (to tell when it went stale). */
+  private readonly spawnedWith = new Map<string, string>();
 
   constructor(
     private readonly agents: AgentManager,
@@ -65,6 +67,12 @@ export class AgentConnector {
   nameOf(agentId: string): string | undefined { return this.nameById.get(agentId); }
   capabilities(agentName: string): AgentCapabilitySummary | undefined { return this.capabilityCache.get(agentName); }
 
+  /** The running process was spawned with a launch config that no longer matches the current one. */
+  isStale(agentName: string): boolean {
+    const spawned = this.spawnedWith.get(agentName);
+    return spawned !== undefined && this.idByName.has(agentName) && spawned !== JSON.stringify(getAgentConfig(agentName) ?? null);
+  }
+
   register(agentName: string, agentId: string): void {
     this.idByName.set(agentName, agentId);
     this.nameById.set(agentId, agentName);
@@ -74,6 +82,7 @@ export class AgentConnector {
   detach(agentName: string): string | undefined {
     const agentId = this.idByName.get(agentName);
     this.idByName.delete(agentName);
+    this.spawnedWith.delete(agentName);
     if (agentId) {
       this.nameById.delete(agentId);
       this.queues.delete(agentId);
@@ -139,6 +148,7 @@ export class AgentConnector {
     this.connecting.clear();
     this.capabilityCache.clear();
     this.queues.clear();
+    this.spawnedWith.clear();
   }
 
   private async ensureOnce(agentName: string, preferredCwd: string | undefined, attempt: { controller: AbortController; agentId?: string }): Promise<ConnectionInfo> {
@@ -158,7 +168,7 @@ export class AgentConnector {
       }
     }
 
-    const config = getAgentConfigs()[agentName];
+    const config = getAgentConfig(agentName);
     if (!config) { throw new Error(`Unknown agent: ${agentName}.`); }
 
     const instance = this.agents.spawnAgent(agentName, config, preferredCwd || this.hooks.resolveCwd());
@@ -176,6 +186,7 @@ export class AgentConnector {
       throw new Error('Agent connection cancelled.');
     }
     this.register(agentName, instance.id);
+    this.spawnedWith.set(agentName, JSON.stringify(config));
     this.remember(agentName, conn);
     this.hooks.onConnected(agentName);
     return conn;

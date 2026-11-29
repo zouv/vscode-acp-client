@@ -194,7 +194,9 @@ export function registerCommands(deps: CommandDeps): vscode.Disposable[] {
       }
       try {
         await vscode.commands.executeCommand('vac-chat.focus');
-        const how = await withProgress('Opening session…', () => sessions.openExistingSession(agentName, sessionId));
+        // [CUSTOM- 会话可能建在某个提供商的派生连接上（`<agent>@<providerId>`）。
+        const how = await withProgress('Opening session…',
+          () => sessions.openExistingSession(sessions.routeSessionAgent(agentName, sessionId), sessionId));
         if (how === 'resume') {
           void vscode.window.showInformationMessage('Resumed session (history not replayed).');
         }

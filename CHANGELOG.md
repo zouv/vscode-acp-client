@@ -11,6 +11,33 @@
 
 ---
 
+## [1.20.0] - 2026-11-29
+
+### 新增
+- **按提供商分组的自定义模型（Model providers）**：设置面板的 Advanced → **Model providers** 可按提供商分组配置 `baseUrl` / API key（明文或环境变量名）/ 额外 headers 与 env，每个提供商下配置自己的模型列表。提供商值存在跨 IDE 的 `~/.vac/config.json`（不写进 settings.json，文件按 0600 写入），**会话创建时选定提供商并锁定**，之后换提供商请新建会话。
+  - Claude 走 `anthropic` 提供商：路由经进程 env 与 `_meta.claudeCode.options.settings.env` 双重下发，用户 `~/.claude/settings.json` 里的旧路由压不过它。
+  - Codex 走 `openai`（Responses API）提供商：每个提供商一条 agent 进程（`CODEX_CONFIG` + `MODEL_PROVIDER`），key 只放在 `env_key` 指向的环境变量里，不进进程参数与日志。
+  - 草稿页的模型下拉按提供商分组（选中某个提供商的模型即选定该提供商）；已有会话里只列本提供商的模型，内置模型不再混进来。
+  - 历史列表 / Agents 树 / 命令面板打开会话时会自动路由回它原来的提供商连接；提供商被删掉时退回该 agent 的默认路由。
+- 原 `vac.customModels` 更名为设置面板里的 **Agent default models**：即「Agent 默认」那一组的模型，行为与之前完全一致。
+- **草稿页可直接切换 Agent**：新建会话页里点地址栏左侧的 Agent 图标，弹出 Agent 列表直接切换（只影响这一张草稿，不改全局默认 Agent）。可点状态有明确提示——图标不降透明度、右侧带一颗下拉三角，悬停有底色与描边；会话开始后该图标不可点，悬停提示写明「agent 在会话创建时锁定，换 agent 请新建会话」。
+- 模型下拉里**来自不同提供商的模型分段显示**：每家一段，带名称 + 协议标签和分隔线，模型行缩进；**「Agent default」排在最上面**（agent 自己的模型是默认路径，提供商是额外选项）。**已有会话的模型菜单和草稿页同一套排版**：提供商会话只列该提供商这一段，Agent 默认会话列出 agent 候选 + 设置里的自定义模型；没有候选时给一句说明而不是空白框。
+- 模型选择按钮上显示 **"(供应商) 模型名"**（如 `(Deepseek) deepseek-v4-flash`）；Agent default 的模型仍按原规则显示（别名 / agent 名称）。
+- **Model providers 的 API key 输入框加了「眼睛」开关**，可临时切换明文查看。
+- **表单（AskUserQuestion）的选项预览改为与 Claude Code 一致**：只有「单选且至少一个选项带 preview」才出现预览面板 —— 面板够宽（≥576px）时左右排（选项 / 预览），窄时上下排；预览跟随**高亮行**（默认第一项，悬停或键盘焦点切换，没有 preview 的行显示 "No preview for this option"）。多选不再显示预览（与 Claude Code 相同）。
+- **一份提供商配置可同时服务 Claude 与 Codex**：卡片新增可选的 **Anthropic base URL** / **OpenAI base URL** —— 同一个网关通常同时提供两种兼容端点，填上另一协议的地址即可共用同一个 id、key 与模型表（Claude 用 anthropic 端点，Codex 用 openai 端点）。模型菜单里这种供应商的标签会显示 `ANTHROPIC + OPENAI`。
+
+### 修复
+- 修复 **Model providers 面板点 Done / 关闭后卡在「Saving…」、关不掉**：写后回执与界面采集的值只是键顺序不同（还带回 `apiKey` 等字段），被判成"仍有改动"后反复提交。现在按键顺序无关的方式比较；宿主丢弃了不合法条目时改为在面板下方提示，不再反复重发同一份值。
+- 修复 **刚配好的提供商在草稿页模型菜单里看不到**：保存提供商后，已打开的草稿页现在会立即重新拉取候选。另外，草稿页菜单会把**不适用**的提供商也列出来并注明原因（`openai` 提供商只能给 Codex 用、`anthropic` 只能给 Claude 用、还没添加模型的提供商提示去补模型），不再静默消失。
+- 修复 Model providers 卡片只编辑名称/地址/key 时，把 `~/.vac/config.json` 里手写的 `headers` / `env` 丢掉的问题。
+- 修复 **同一个供应商配两份（一份 anthropic、一份 openai）只能存下一份**：提供商的唯一性改为按「id + 协议」判定 —— 同一个 id 可以各有一份 `anthropic` 与 `openai` 配置（同一个网关的两个端点），路由时按 agent 的协议取对应的那一份；同一 id 且同一协议仍算重复（保留第一条），保存时会提示原因。
+- 修复 **提供商会话里模型按钮显示成别的组的别名**（例如配了提供商模型 `deepseek-v4-pro`，按钮却显示 `[fable] deepseek-v4-pro`）：提供商会话的模型现在**总是**显示成 "(供应商) 模型名"（缺显示名时用 id），不再回落到 Agent default 那组自定义模型的别名。
+- 修复 **Model providers 编辑中界面突然刷新、前面的配置被覆盖**：保存回执到达时不再重建卡片（重建会把刚点开的 Add provider / Add model 和正在输入的内容一起抹掉）；宿主丢弃了不合法条目时，改为在面板下方提示"有条目没被保存"，且不会反复重发同一份值。
+- 修复 **切换 Claude / Codex 后会话历史列错 agent**：历史抽屉现在按**地址栏显示的那个 agent** 去要列表（此前不带 agent，宿主回退成"上次聚焦的会话"的 agent，于是草稿页选了 Claude 却列出 Codex 的会话）；地址栏的 Agent 图标与历史抽屉标题的图标随之保持一致。
+
+---
+
 ## [1.19.3] - 2026-11-27
 
 ### 新增

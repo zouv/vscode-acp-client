@@ -13,8 +13,11 @@ import type {
 } from '@agentclientprotocol/sdk';
 
 import { profileFor } from '../agents/AgentProfile';
-import { getAgentConfigs, getAgentKind } from '../config/AgentConfig';
-import { readCustomModels } from '../config/CustomModels';
+import { providerSessionEnv } from '../agents/ProviderRouting';
+import {
+  agentCustomModels, baseAgentName, getAgentConfig, getAgentConfigs, getAgentKind, providerOfAgent,
+} from '../config/AgentConfig';
+import { resolveApiKey } from '../config/ModelProviders';
 import type { ElicitationBridge } from '../handlers/ElicitationBridge';
 import type { PermissionBridge } from '../handlers/PermissionBridge';
 import { log, logError } from '../utils/Logger';
@@ -381,9 +384,8 @@ export class SessionManager extends EventEmitter {
     const { focus = true, additionalDirectories = [] } = opts;
     const cwd = opts.cwd || this.resolveDefaultCwd();
 
-    const configs = getAgentConfigs();
-    if (!configs[agentName]) {
-      throw new Error(`Unknown agent: ${agentName}. Available: ${Object.keys(configs).join(', ')}`);
+    if (!getAgentConfig(agentName)) {
+      throw new Error(`Unknown agent: ${agentName}. Available: ${Object.keys(getAgentConfigs()).join(', ')}`);
     }
     log(`SessionManager: creating session for agent "${agentName}" in ${cwd}`);
 
@@ -502,6 +504,11 @@ export class SessionManager extends EventEmitter {
   async ensureConnected(agentName: string, preferredCwd?: string): Promise<ConnectionInfo> {
     const recovery = this.recoveries.get(agentName);
     if (recovery) { await recovery.promise; }
+    // A provider connection whose provider was edited restarts once nothing runs on it.
+    if (providerOfAgent(agentName) && this.connector.isStale(agentName) && !this.store.hasAgent(agentName)) {
+      log(`Provider settings of ${agentName} changed; restarting its idle process`);
+      await this.disconnectAgent(agentName);
+    }
     const conn = await this.connector.ensure(agentName, preferredCwd);
     // Explicit reconnects may authenticate, unlike unattended crash recovery.
     for (const id of this.store.idsForAgent(agentName)) {
@@ -1150,12 +1157,36 @@ export class SessionManager extends EventEmitter {
     return requested || this.historyStore?.get(agentName, sessionId)?.cwd || this.resolveDefaultCwd();
   }
 
-  /** Agent-specific `_meta` for session/new | load | resume (e.g. custom models for Claude). */
+  /**
+   * Agent-specific `_meta` for session/new | load | resume: the custom models of the connection
+   * (its provider's, or the "Agent default" group) and, on a provider connection, its routing env.
+   */
   private metaFor(agentName: string): { _meta?: Record<string, unknown> } {
-    const meta = profileFor(getAgentKind(agentName)).sessionMeta({
-      customModelIds: readCustomModels().map(m => m.modelId),
+    const kind = getAgentKind(agentName);
+    const provider = providerOfAgent(agentName);
+    const meta = profileFor(kind).sessionMeta({
+      customModelIds: agentCustomModels(agentName).map(m => m.modelId),
+      ...(provider ? { routingEnv: providerSessionEnv(kind, provider, resolveApiKey(provider, process.env)) } : {}),
     });
     return meta ? { _meta: meta } : {};
+  }
+
+  /**
+   * The connection a session should be opened on. A caller that only knows the configured agent
+   * (the tree, an agent-side history row) is routed to the provider connection the session was
+   * created on, when the local history remembers one and that provider still exists.
+   */
+  routeSessionAgent(agentName: string, sessionId: string): string {
+    const live = this.store.get(sessionId);
+    if (live) { return live.agentName; }
+    if (!this.historyStore || providerOfAgent(agentName)) { return agentName; }
+    for (const name of this.historyStore.agentNames()) {
+      if (name !== agentName && baseAgentName(name) === agentName
+        && this.historyStore.get(name, sessionId) && getAgentConfig(name)) {
+        return name;
+      }
+    }
+    return agentName;
   }
 
   private buildSession(

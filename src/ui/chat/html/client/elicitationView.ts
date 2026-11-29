@@ -205,20 +205,12 @@ export const elicitationViewClient = `
    * explicit is what makes both worlds agree.
    */
   /**
-   * [CUSTOM-231 An option's own preview field (AskUserQuestion ships an ASCII mock-up per option),
-   * rendered IN PLACE under the row it belongs to. Same placement rule as the custom box: a
-   * sibling of the <label>, never inside it — clicking the preview would otherwise toggle the
-   * pick. Hidden until its row is picked (placePreviews); textContent, never innerHTML, because
-   * the preview is a string the agent controls.
+   * [CUSTOM-231 选项预览（AskUserQuestion 的 ASCII 草图）：与 Claude Code 一致 ——
+   * **单选且至少一个选项带 preview** 时，选项列表旁边/下面出现一个预览 pane，内容跟着
+   * 「高亮行」（默认第一项，悬停或键盘焦点切换），没有 preview 的行显示一句说明。
+   * 多选不出现预览（Claude Code 也不给多选做预览）。见 buildPreviewPane。
    */
-  function previewBlock(text) {
-    var pre = el('pre', 'elic-preview');
-    pre.textContent = text;
-    pre.hidden = true;
-    return pre;
-  }
-
-  function selectRow(field, option) {
+  function selectRow(field, option, onHighlight) {
     var row = el('div', 'elic-option-row');
     var label = el('label', 'elic-option');
     var radio = document.createElement('input');
@@ -238,7 +230,11 @@ export const elicitationViewClient = `
     if (option.description) { text.appendChild(el('span', 'elic-option-desc', option.description)); }
     label.appendChild(text);
     row.appendChild(label);
-    if (option.preview) { row.appendChild(previewBlock(option.preview)); }
+    if (onHighlight) {
+      var highlight = function () { onHighlight(option); };
+      row.addEventListener('mouseenter', highlight);
+      row.addEventListener('focusin', highlight);
+    }
     // The custom box is MOVED into the chosen row (see placeCustomBoxes) — inside the row wrapper
     // but OUTSIDE the <label>, or clicking into the box would toggle the radio. The preview above
     // is a sibling for the same reason; order under a picked row is preview → custom box.
@@ -249,20 +245,37 @@ export const elicitationViewClient = `
     var wrap = el('div', 'elic-select');
     var list = el('div', 'elic-options');
     var options = field.options || [];
+    // [CUSTOM-231 预览 pane 只在这种题上出现：单选 + 至少一个选项带 preview（同 Claude Code）。
+    var hasPreview = false;
+    for (var pv = 0; pv < options.length; pv++) {
+      if (options[pv] && options[pv].preview) { hasPreview = true; break; }
+    }
+    var pane = hasPreview ? buildPreviewPane(field, options) : null;
+    var highlight = pane ? function (option) { fillPreviewPane(pane, option); } : null;
     for (var i = 0; i < options.length; i++) {
       var option = options[i];
-      list.appendChild(selectRow(field, option));
+      list.appendChild(selectRow(field, option, highlight));
     }
     // A free-form answer is a CHOICE here, exactly like the official "Other" row: picking it means
     // "my answer is what I type", and its radio carries the empty value (an answer the adapter
     // drops, since a typed custom answer is what travels back). No preview: "Other" is not an
     // option the agent offered.
     if (extras.length > 0) {
-      var other = selectRow(field, { value: '', title: extras[0].title || 'Other' });
+      var other = selectRow(field, { value: '', title: extras[0].title || 'Other' }, highlight);
       other.className = 'elic-option-row elic-other-row';
       list.appendChild(other);
     }
-    wrap.appendChild(list);
+    if (pane) {
+      // [CUSTOM-231 宽面板里左右排（2fr 选项 / 3fr 预览），窄面板上下排 —— 与 Claude Code
+      // 的 576px 断点一致（见 styles.ts 的 .elic-split）。
+      var split = el('div', 'elic-split');
+      split.appendChild(list);
+      split.appendChild(pane.root);
+      wrap.appendChild(split);
+      fillPreviewPane(pane, options[0]);
+    } else {
+      wrap.appendChild(list);
+    }
     // Nothing is required, so a pick must be undoable: a radio cannot be unchecked by clicking it
     // again, and the dropdown that used to offer "Clear selection" is gone.
     var clear = el('button', 'elic-clear', 'Clear answer');
@@ -271,6 +284,34 @@ export const elicitationViewClient = `
     clear.hidden = true;
     wrap.appendChild(clear);
     return wrap;
+  }
+
+  /**
+   * [CUSTOM-231 单选题的预览 pane：抬头是当前高亮选项的标签，正文是它的 preview。
+   * 与 Claude Code 相同 —— 默认第一项，悬停/焦点切换，没有 preview 的项给一句说明。
+   */
+  function buildPreviewPane(field, options) {
+    var root = el('div', 'elic-preview-pane');
+    root.setAttribute('data-elic-preview', field.name);
+    root.setAttribute('role', 'region');
+    var caption = el('div', 'elic-preview-caption', '');
+    var body = el('div', 'elic-preview-body', '');
+    root.appendChild(caption);
+    root.appendChild(body);
+    return { root: root, caption: caption, body: body };
+  }
+
+  function fillPreviewPane(pane, option) {
+    var label = option && option.title ? String(option.title) : '';
+    pane.caption.textContent = label;
+    if (option && option.preview) {
+      pane.body.textContent = option.preview;
+      pane.body.className = 'elic-preview-body';
+    } else {
+      pane.body.textContent = 'No preview for this option';
+      pane.body.className = 'elic-preview-body empty';
+    }
+    pane.root.setAttribute('aria-label', label ? 'Preview: ' + label : 'Preview');
   }
 
   /** Drop a single-select pick (back to "not answered"). */
@@ -337,24 +378,6 @@ export const elicitationViewClient = `
     }
   }
 
-  /**
-   * [CUSTOM-231 Show the previews of the picked rows only. Single-select therefore shows exactly
-   * one at a time (the row that owns it), multi-select expands each row the user ticked — same
-   * rule as the custom box: what is visible follows what is picked.
-   *
-   * Only 'hidden' is written, never appendChild: this runs on every input event, i.e. on every
-   * keystroke in a note box, and moving nodes is exactly what dropped the caret before
-   * (pitfall #50/#189).
-   */
-  function placePreviews(root) {
-    var boxes = root.querySelectorAll('.elic-preview');
-    for (var i = 0; i < boxes.length; i++) {
-      var owner = boxes[i].parentNode;
-      var input = owner && owner.querySelector ? owner.querySelector('input[data-field]') : null;
-      boxes[i].hidden = !(input && input.checked);
-    }
-  }
-
   /** Pick a single-select value: exclusive by construction, then re-place the custom boxes. */
   function onPick(fieldName, value) {
     var form = activeId ? forms[activeId] : null;
@@ -406,9 +429,8 @@ export const elicitationViewClient = `
     if (option.description) { text.appendChild(el('span', 'elic-option-desc', option.description)); }
     label.appendChild(text);
     row.appendChild(label);
-    // [CUSTOM-231 预览与补充框都在 label 外面、按「预览 → 补充框」排。悬停提示（原先的
-    // label.title）去掉了：可见的预览块已经是一个更好的通道，两处都放就是同一段文字出现两遍。
-    if (option.preview) { row.appendChild(previewBlock(option.preview)); }
+    // [CUSTOM-231 多选**不**展示 preview（与 Claude Code 一致）；悬停提示也不放 ——
+    // 同一段文字出现在 tooltip 里没有额外价值。
     row.appendChild(buildOptionNote(option.value));
     return row;
   }
@@ -603,8 +625,6 @@ export const elicitationViewClient = `
     }
     // The custom box follows the pick — after the counts, so a move never fights the tally.
     placeCustomBoxes(form, state);
-    // [CUSTOM-231 选项预览同理，但它只改 hidden（不搬节点）—— 见 placePreviews。
-    placePreviews(form);
   }
 
   function refresh(form, state) {

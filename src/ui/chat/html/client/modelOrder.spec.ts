@@ -124,3 +124,38 @@ describe('composer model order', () => {
     expect(order.withCustomModels(mode, [{ modelId: 'custom-a' }])).toBe(mode);
   });
 });
+
+// 提供商分组模型值：草稿页模型菜单用的编码值。
+describe('modelOrder provider values', () => {
+  const providers = [
+    { id: 'acme', name: 'Acme', apiType: 'anthropic', models: [{ modelId: 'acme-large', name: 'Acme Large' }] },
+  ];
+
+  it('round-trips a provider model value', () => {
+    const order = load();
+    expect(order.encodeProviderModel('acme', 'acme-large')).toBe('vac-provider:acme:acme-large');
+    expect(order.decodeProviderModel('vac-provider:acme:acme-large'))
+      .toEqual({ providerId: 'acme', modelId: 'acme-large' });
+  });
+
+  it('finds the provider and model behind a value', () => {
+    const order = load();
+    const hit = order.providerModelOf(providers, 'vac-provider:acme:acme-large');
+    expect(hit.provider.id).toBe('acme');
+    expect(hit.model.modelId).toBe('acme-large');
+  });
+
+  it('returns null for plain model ids, unknown providers and missing models', () => {
+    const order = load();
+    expect(order.providerModelOf(providers, 'claude-opus-5')).toBeNull();
+    expect(order.providerModelOf(providers, 'vac-provider:nope:x')).toBeNull();
+    expect(order.providerModelOf(providers, 'vac-provider:acme:nope')).toBeNull();
+    expect(order.providerModelOf(undefined, 'vac-provider:acme:acme-large')).toBeNull();
+  });
+
+  it('keeps a model id that contains a colon', () => {
+    const order = load();
+    const value = order.encodeProviderModel('acme', 'vendor:model:v2');
+    expect(order.decodeProviderModel(value)).toEqual({ providerId: 'acme', modelId: 'vendor:model:v2' });
+  });
+});

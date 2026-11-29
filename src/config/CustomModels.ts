@@ -4,7 +4,8 @@
 // 列入其 `model` 配置项（配套桥接层的做法）。
 // name/description 供客户端显示名映射用（composer.optionLabel），不在 _meta.extraModels 里。
 import { resolveSetting } from './SettingScope';
-import type { SettingSource } from './GlobalSettings';
+import { getGlobalValue, type SettingSource } from './GlobalSettings';
+import { MODEL_PROVIDERS_KEY, normalizeModelProviders, type ModelProvider } from './ModelProviders';
 import { normalizeCustomModels } from './CustomModelList';
 import type { CustomModel } from './CustomModelList';
 
@@ -26,4 +27,9 @@ export function resolveCustomModels(): CustomModelsResolution {
   const source = resolveSetting('vac.customModels', 'global');
   const entry = source.layers.find(layer => layer.layer === source.effective);
   return { models: normalizeCustomModels(entry?.value), source };
+}
+
+/** The provider groups (`vac.modelProviders`); they live only in the cross-IDE global config. */
+export function readModelProviders(): ModelProvider[] {
+  return normalizeModelProviders(getGlobalValue(MODEL_PROVIDERS_KEY));
 }

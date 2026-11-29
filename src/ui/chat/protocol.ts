@@ -6,6 +6,7 @@ import type { SessionConfigOption, SessionModeState } from '@agentclientprotocol
 import type { SessionModelState } from '../../core/SessionManager';
 // [CUSTOM- 自定义模型类型从共享的 config 模块引入（SessionManager 也要读同一份）。
 import type { CustomModel } from '../../config/CustomModels';
+import type { ModelProvider } from '../../config/ModelProviders';
 // [CUSTOM- 设置项的存储作用域（All IDEs / This IDE / Workspace）由宿主算好再下发。
 import type { SettingScope, SettingSource } from '../../config/GlobalSettings';
 
@@ -162,6 +163,13 @@ export interface SessionMeta {
   customModels?: CustomModel[];
   /** Agent accepts `vac.customModels` via `_meta.extraModels` (absent = no). */
   customModelsSupported?: boolean;
+  /**
+   * [CUSTOM- The provider this session routes through (`<agent>@<providerId>`, see
+   * `config/ModelProviders.ts`); absent = the agent's own routing ("Agent default").
+   */
+  providerId?: string;
+  /** [CUSTOM- Display name of that provider, so the picker can label its models "(Provider) model". */
+  providerName?: string;
   /** Agent honors the message-level fork `_meta`; drives Fork/Rewind menu actions (absent = no). */
   messageFork?: boolean;
 }
@@ -290,8 +298,29 @@ export interface ModelListSync {
   requestId: string;
   status: 'saved' | 'conflict' | 'error';
   models?: CustomModel[];
+  /** [CUSTOM- Set for the provider list (`vac.modelProviders`) instead of `models`. */
+  providers?: ModelProvider[];
   baseline?: string;
   message?: string;
+}
+
+/**
+ * [CUSTOM- A provider a draft page may route a new session through, with the models it offers
+ * (see `config/ModelProviders.ts`). Only providers whose protocol the agent speaks are sent.
+ */
+export interface ModelProviderChoice {
+  id: string;
+  name: string;
+  apiType: ModelProvider['apiType'];
+  /** [CUSTOM- Every protocol this provider serves (`anthropic`, `openai`, or both with a dual endpoint). */
+  protocols?: Array<ModelProvider['apiType']>;
+  models: CustomModel[];
+  /**
+   * [CUSTOM- False when the provider's protocol does not fit the agent (an `openai` provider
+   * on Claude, or the reverse). Such a provider stays visible in the draft menu — with a note —
+   * instead of silently disappearing, which read as "my provider was not saved".
+   */
+  compatible?: boolean;
 }
 
 /**
@@ -303,7 +332,7 @@ export interface SettingItem {
   group: SettingsGroup;
   label: string;
   description?: string;
-  type: 'boolean' | 'select' | 'number' | 'text' | 'action' | 'info' | 'json' | 'models' | 'shortcut';
+  type: 'boolean' | 'select' | 'number' | 'text' | 'action' | 'info' | 'json' | 'models' | 'providers' | 'shortcut';
   /** [CUSTOM- boolean / string / number；`json` 是对象、`models` 是数组、`shortcut` 是 canonical string 或 null。客户端按 type 解释。 */
   value?: unknown;
   options?: SettingOption[];
@@ -313,6 +342,12 @@ export interface SettingItem {
   modelBaseline?: string;
   /** [CUSTOM- `models` 行最近一次写入的回执；客户端按 requestId 只处理自己那一条。 */
   modelSync?: ModelListSync;
+  /** [CUSTOM- `providers` 行的不透明基线（同 `modelBaseline` 的形状）。 */
+  providerBaseline?: string;
+  /** [CUSTOM- `providers` 行最近一次写入的回执。 */
+  providerSync?: ModelListSync;
+  /** [CUSTOM- `providers` 行每个提供商当前 key 的来源（明文 / 环境变量已解析 / 找不到）。 */
+  providerKeyStatus?: Record<string, 'plain' | 'env' | 'env-missing' | 'none'>;
   /** `action` 行的按钮文案（缺省 = "Run"）。 */
   actionLabel?: string;
   /**
@@ -367,6 +402,12 @@ export interface HistorySessionSummary {
    * say where it came from, because it may still be open elsewhere.
    */
   fromDisk?: boolean;
+  /**
+   * [CUSTOM- The connection the row belongs to. A configured agent's sessions created through a
+   * provider live on a derived connection (`<agent>@<providerId>`, see ModelProviders), and
+   * reopening or deleting one must go back to that connection.
+   */
+  agentName?: string;
 }
 
 export interface AgentChoice {
@@ -441,7 +482,7 @@ export type ExtToChat =
   // 校验后才下发，陈旧无害。
   // 定向发给发起请求的那个面（同 058 那四条——这是"某个文档正在编辑的草稿"）；
   // `draftId` 同样不能省：应答回来时用户可能已经换了草稿，客户端据它丢弃过期结果。
-  | { type: 'draftOptions'; draftId: string; agentName: string | null; configOptions: SessionConfigOption[]; availableCommands: SessionMeta['availableCommands']; customModels: CustomModel[]; customModelsSupported?: boolean }
+  | { type: 'draftOptions'; draftId: string; agentName: string | null; configOptions: SessionConfigOption[]; availableCommands: SessionMeta['availableCommands']; customModels: CustomModel[]; customModelsSupported?: boolean; modelProviders?: ModelProviderChoice[] }
   // [CUSTOM- 2026-11-21] 宿主的快照变了（该 agent 刚建出第一条会话 / 配置项更新）：
   // 已经打开的草稿页据此重新请求 'listDraftOptions'，否则它会一直停在空输入卡。
   | { type: 'draftOptionsChanged'; agentName: string }
@@ -512,6 +553,8 @@ export type ChatToExt =
   // Overwrite，**不跳过** CAS：确认后若其他面又写入，仍会再次报冲突。
   // 连续提交由宿主串行处理。
   | { type: 'setModelList'; requestId: string; baseline: string; value: CustomModel[]; force?: boolean }
+  // [CUSTOM- 提供商分组列表（`vac.modelProviders`）的写入，语义与 setModelList 相同。
+  | { type: 'setProviderList'; requestId: string; baseline: string; value: ModelProvider[]; force?: boolean }
   | { type: 'settingAction'; action: string; key?: string; layer?: 'workspace' | 'user' | 'global' }
   // [CUSTOM- 状态卡上的自动连接开关。**非会话作用域**（正是没有会话时
   // 才需要它），所以必须放在 verifySession 守卫**之前**处理，与 setUiPref 同一位置。
@@ -586,6 +629,8 @@ export type ChatToExt =
     pathMeta?: Array<{ kind?: 'folder'; name?: string; lineStart?: number; lineEnd?: number }>;
     // [CUSTOM- 草稿页显式勾选的额外根目录（additionalDirectories，多根工作区）。
     additionalDirectories?: string[];
+    // [CUSTOM- 草稿页选中的模型所属提供商：会话建在这个提供商的派生连接上（见 ModelProviders）。
+    providerId?: string;
   }
   // 草稿页要"显示完整"：问宿主有没有该 agent 上一次会话
   // 的配置项/命令快照（草稿还没有 session，这些在 ACP 里只存在于会话上）。

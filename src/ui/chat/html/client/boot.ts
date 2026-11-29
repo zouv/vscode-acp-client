@@ -160,7 +160,14 @@ export const bootClient = `
     if (NS.stateCard && NS.stateCard.setAgent) { NS.stateCard.setAgent(label); }
   }
 
-  /** [CUSTOM- 默认 Agent（vac.defaultAgent）变化：页签栏图标、空态卡与草稿一起跟上。 */
+  /**
+   * [CUSTOM- 默认 Agent（vac.defaultAgent）变化：页签栏图标、空态卡与草稿一起跟上。
+   *
+   * 草稿页可以从地址栏的 Agent 图标**单独**选一个 agent（draft.agentPinned）。那种选择
+   * 只在用户自己改变默认 agent 时被清掉 —— 否则宿主任何一次 agents 广播都会把用户刚选的
+   * agent 悄悄改回默认值。
+   */
+  var lastDefaultAgent = null;
   function applyAgentChoices(message) {
     var agents = message && message.agents ? message.agents : [];
     var defaultAgent = message && message.defaultAgent ? message.defaultAgent : null;
@@ -168,12 +175,33 @@ export const bootClient = `
       NS.tabs.setAgentChoices({ agents: agents, defaultAgent: defaultAgent });
     }
     applyAgentLabel(defaultAgent || undefined);
+    var defaultChanged = lastDefaultAgent !== null && defaultAgent !== lastDefaultAgent;
+    lastDefaultAgent = defaultAgent;
     // Unsent drafts are new sessions too: they follow the configured default.
-    for (var i = 0; i < drafts.length; i++) { drafts[i].agentName = defaultAgent; }
+    for (var i = 0; i < drafts.length; i++) {
+      if (defaultChanged || !drafts[i].agentPinned) {
+        drafts[i].agentName = defaultAgent;
+        drafts[i].agentPinned = false;
+      }
+    }
     if (focusedDraftId && NS.tabs && NS.tabs.refreshFocusedDraft) { NS.tabs.refreshFocusedDraft(); }
-    if (focusedDraftId && NS.composer && NS.composer.setDraftAgent) {
+    var focusedDraft = focusedDraftId ? draftById(focusedDraftId) : null;
+    if (focusedDraft && !focusedDraft.agentPinned && NS.composer && NS.composer.setDraftAgent) {
       NS.composer.setDraftAgent(defaultAgent);
     }
+  }
+
+  /** [CUSTOM- 地址栏的 Agent 图标选了另一个 agent：只影响这一张草稿。 */
+  function setDraftAgentChoice(draftId, agentName) {
+    var draft = draftById(draftId);
+    if (!draft || !agentName) { return; }
+    draft.agentName = agentName;
+    draft.agentPinned = true;
+    if (focusedDraftId === draftId) {
+      if (NS.tabs && NS.tabs.refreshFocusedDraft) { NS.tabs.refreshFocusedDraft(); }
+      if (NS.composer && NS.composer.setDraftAgent) { NS.composer.setDraftAgent(agentName); }
+    }
+    renderDrafts();
   }
 
   function setLoading(loading) {
@@ -565,7 +593,9 @@ export const bootClient = `
     // Retire a draft that was consumed by something other than its own first
     // message (here: a history pick). Same shape as resolveDraft — no fallback to
     // another tab, because the caller is about to focus a real session.
-    resolve: resolveDraft
+    resolve: resolveDraft,
+    // [CUSTOM- 草稿页的 Agent 切换（地址栏图标 → 菜单），只改这一张草稿。
+    setAgent: setDraftAgentChoice
   };
 
   /**

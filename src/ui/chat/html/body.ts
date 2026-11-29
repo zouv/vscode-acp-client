@@ -28,6 +28,8 @@ export function body(surface: SurfaceKey = 'view', mermaidSrc = ''): string {
       <button id="defaultAgentBtn" class="tab-settings tab-agent" type="button"
               title="Default agent" aria-label="Default agent" aria-haspopup="listbox" hidden></button>
       <div id="defaultAgentMenu" class="picker-menu default-agent-menu" role="listbox"></div>
+      <!-- [CUSTOM- 草稿页地址栏 Agent 图标的切换菜单（会话开始后图标不可点）。 -->
+      <div id="draftAgentMenu" class="picker-menu default-agent-menu" role="listbox"></div>
       <button id="settingsBtn" class="tab-settings" title="Settings" aria-label="Settings"></button>
     </div>
   </div>

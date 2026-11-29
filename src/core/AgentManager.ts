@@ -112,8 +112,9 @@ export class AgentManager extends EventEmitter {
     const id = `agent_${this.nextId++}`;
     const args = config.args ?? [];
     const spec = npxSpecOf(config.command, args);
+    const installName = config.installName ?? name;
     const cached = spec && this.installRoot
-      ? readInstalled(installDirFor(this.installRoot, name), spec.spec)
+      ? readInstalled(installDirFor(this.installRoot, installName), spec.spec)
       : null;
     const env = mergeEnv(process.env, config.env);
     const child = cached && spec
@@ -150,7 +151,7 @@ export class AgentManager extends EventEmitter {
       this.emit('agent-closed', { agentId: id, name, code, signal });
     });
     // [CUSTOM- 首次仍走 npx（行为不变），等这一轮连接稳定后再把运行时缓存下来。
-    if (spec && this.installRoot && !cached) { this.scheduleInstall(name, spec.spec); }
+    if (spec && this.installRoot && !cached) { this.scheduleInstall(installName, spec.spec); }
     return instance;
   }
 

@@ -1088,6 +1088,49 @@ suite('chat panel: draft page creates the session on first send', () => {
     assert.deepStrictEqual(replies[0].availableCommands, []);
   });
 
+  // [CUSTOM- 提供商分组：草稿页的模型菜单靠 listDraftOptions 的 modelProviders 分组。
+  // 用户报过"配好了却看不到"，所以这里钉住：写入的值能读到、协议对得上的标 compatible、
+  // 协议对不上的也下发（compatible:false，菜单据此给出说明而不是静默隐藏）。
+  test('draft options carry the configured model providers', async function () {
+    const io = new StubSettingIO();
+    let manager!: SessionManager;
+    const harness = makeHarness('placeholder-session', 'Claude Code', handler => {
+      manager = new SessionManager(new AgentManager(), new ConnectionManager(handler), handler);
+      return manager;
+    }, new StubPrefs(), {}, undefined, undefined, io);
+    harness.surface.sent.length = 0;
+
+    harness.host.onMessage({
+      type: 'setProviderList',
+      requestId: 'r1',
+      baseline: 'default|global|[]',
+      value: [
+        { id: 'acme', name: 'Acme', apiType: 'anthropic', baseUrl: 'https://acme.example', apiKey: 'sk-1',
+          models: [{ modelId: 'acme-large', name: 'Acme Large' }] },
+        { id: 'oai', name: 'OAI', apiType: 'openai', baseUrl: 'https://oai.example',
+          models: [{ modelId: 'gpt-x' }] },
+      ],
+    });
+    await waitFor(() => io.writes.length > 0, 'the provider list to be written');
+    assert.strictEqual(io.writes[0].key, 'vac.modelProviders');
+    assert.strictEqual(io.writes[0].target, 'global');
+
+    harness.host.onMessage({ type: 'listDraftOptions', draftId: 'd-providers' });
+    const reply = messagesOf(harness, 'draftOptions')[0];
+    const providers = reply.modelProviders as Array<Record<string, unknown>>;
+    const acme = providers.find(provider => provider.id === 'acme');
+    const oai = providers.find(provider => provider.id === 'oai');
+    assert.deepStrictEqual(acme, {
+      id: 'acme', name: 'Acme', apiType: 'anthropic', protocols: ['anthropic'],
+      models: [{ modelId: 'acme-large', name: 'Acme Large', description: undefined }],
+      compatible: true,
+    });
+    // An `openai` provider cannot serve a Claude agent, but it is still reported so the menu
+    // can explain why instead of making it look unsaved.
+    assert.strictEqual(oai?.compatible, false);
+    assert.ok(manager);
+  });
+
   test('the snapshot is the agent\'s last session, commands included', function () {
     const { harness, manager } = draftHarness();
     seedAgentOptions(manager, 'seeded-session', SNAPSHOT_OPTIONS);
