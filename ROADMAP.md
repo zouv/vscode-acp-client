@@ -44,7 +44,7 @@ Recently used 条数可配、tab/目录提示分色、Markdown 渲染预设。�
 
 ## ✅ 已交付里程碑
 
-- **未发布 · 提供商分组**（2026-11-28）：`vac.modelProviders` 按提供商配置 baseUrl / API key / 模型，Claude（anthropic）与 Codex（openai Responses）各走派生连接，会话创建时锁定提供商；见 `CHANGELOG [未发布]`。
+- **v1.20.0**（2026-11-29）：按提供商分组（`vac.modelProviders`，Claude + Codex，一份配置可双端点）、草稿页切换 Agent、模型菜单分段与 "(供应商) 模型名"、表单预览对齐 Claude Code，见 `CHANGELOG`。
 - **v1.19.3**（2026-11-27）：聊天面板固定功能键 F2/F3/F4、流式输出不再关闭右键菜单/浮层、移除标题栏 New Conversation / Attach File 两个按钮，见 `CHANGELOG`。
 - **v1.19.2**（2026-11-23）：长会话首条消息裁剪修复、会话目录地址栏色块与抽屉对齐、开关按钮悬停底色，见 `CHANGELOG`。
 - **v1.19.1**（2026-11-22）：会话 Agent 标识、删除 Agent 下拉条、快照跨窗口修复，见 `CHANGELOG`。
