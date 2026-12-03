@@ -7,18 +7,11 @@
 ## 状态快照
 
 - **最近更新**：2026-12-03
-- **整体状态**：**v1.21.1 已发布**（2026-12-03，提交 `d5f5d73`，标签 `v1.21.1`，Release 附 `vscode-acp-client-1.21.1.vsix`）：`/` 命令列表紧凑展示、页签分组与未分组页签交错顺序、浮动插入线、分组内活动页签整圈组色、二级菜单悬停修复。v1.21.0 的分组功能也在其中。**真机验收未做**（见「当前任务」）。
+- **整体状态**：**v1.21.2 已发布**（2026-12-03，提交 `3182731`，标签 `v1.21.2`，Release 附 `vscode-acp-client-1.21.2.vsix`）：文件路径链接右键 Copy path、点击链接不再让卡片跳动、置顶卡链接不再误跳、历史目录筛选 chip 单候选时可见。v1.21.1 的 `/` 命令列表与页签分组也在其中。**真机验收未做**（见「当前任务」）。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-12-03）：`sh manager.sh verify` ✅（lint / typecheck / test:unit **484 / 52 文件** / 真实宿主 **882 passing**）；`node scripts/check-webview-client.mjs` ✅；`sh check-docs.sh` ✅。**最新一轮**：文件链接右键 Copy path + 链接聚焦导致卡片跳动 + 历史目录 chip 单候选消失已实现，`npm run lint` / `npm run typecheck` / `npm run test:unit`（484）/ `npm test`（**888 passing**）/ `node scripts/check-webview-client.mjs` 全绿。
+- **最后验证状态**（2026-12-03）：`sh manager.sh verify` ✅（lint / typecheck / test:unit **484 / 52 文件** / 真实宿主 **888 passing**）；`node scripts/check-webview-client.mjs` ✅；`sh check-docs.sh` ✅；`npm run vsix` ✅（`release/vscode-acp-client-1.21.2.vsix`，1.16 MB）。
 
 ## 当前任务（In Progress）
-
-- **文件链接右键复制 + 链接聚焦跳动 + 历史目录 chip（实现与自动验证完成，待真机验收）**：
-  1. 右键文件路径链接（正文本地链接 / 用户气泡引用 chip / 工具卡 locations）→ **Copy path**，带行号时 `path:line` 或 `path:line-endLine`。
-  2. 鼠标按下链接不再聚焦（`mousedown` preventDefault），消除浏览器把锚点滚进视口 + `:focus-within` 翻转正文 `content-visibility` 造成的整卡跳动；键盘 Tab / Enter 不受影响。
-  3. 置顶悬浮卡克隆体里的链接 / 文件 chip / 终端 / 图片 chip 不再触发"跳回原消息"。
-  4. 会话历史抽屉的目录筛选 chip：只要列表里有候选目录就显示（草稿页单目录时也能打开 **All folders**）。
-  - 涉及文件：`html/client/contextMenu.ts`、`links.ts`、`stickyUser.ts`、`sessionMenu.ts`、`src/test/chat-client.test.ts`。
 
 - **v1.21.1 真机验收（实现与自动验证已完成，待人工确认）**：
   1. `/` 命令列表：Commands / Skills 分组标题、图标 + 命令名 + 单行省略描述；技能标记由适配器提供时归入 Skills。
@@ -41,7 +34,7 @@
 
 ## 下一步（Next Steps）
 
-1. `npm run dev:host` 验收本轮：右键文件路径链接出现 **Copy path**（带行号复制 `path:line[-endLine]`）；点击正文链接不再让卡片跳动；置顶悬浮卡里的链接 / 文件 chip 不再触发跳转。
+1. `npm run dev:host` 验收 v1.21.2：右键文件路径链接出现 **Copy path**（带行号复制 `path:line[-endLine]`）；点击正文链接不再让卡片跳动；置顶悬浮卡里的链接 / 文件 chip 不再触发跳转；历史抽屉只有一个目录候选时筛选 chip 仍可见、可打开 **All folders**。
 2. 按「当前任务」里 v1.21.1 / 会话页签分组 / 上下文圆环三条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
 3. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
 
