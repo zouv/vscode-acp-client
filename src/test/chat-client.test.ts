@@ -426,6 +426,7 @@ function loadClient(
 /** Mirrors the #popover subtree in body.ts — if that markup changes, follow it here. */
 function popoverElements(): {
   root: StubNode; title: StubNode; message: StubNode; input: StubNode; actions: StubNode;
+  checkWrap: StubNode; checkInput: StubNode; checkLabel: StubNode;
 } {
   const root = new StubNode('div');
   root.className = 'popover';
@@ -435,6 +436,16 @@ function popoverElements(): {
   title.hidden = true;
   const message = new StubNode('div');
   message.className = 'popover-message';
+  // [CUSTOM- 2026-12-03 可选勾选项（删除分组时关闭会话）。
+  const checkWrap = new StubNode('div');
+  checkWrap.className = 'popover-check';
+  checkWrap.hidden = true;
+  const checkInput = new StubNode('input');
+  checkInput.className = 'popover-check-input';
+  const checkLabel = new StubNode('label');
+  checkLabel.className = 'popover-check-label';
+  checkWrap.appendChild(checkInput);
+  checkWrap.appendChild(checkLabel);
   const inputWrap = new StubNode('div');
   inputWrap.className = 'popover-input-wrap';
   inputWrap.hidden = true;
@@ -445,9 +456,10 @@ function popoverElements(): {
   actions.className = 'popover-actions';
   root.appendChild(title);
   root.appendChild(message);
+  root.appendChild(checkWrap);
   root.appendChild(inputWrap);
   root.appendChild(actions);
-  return { root, title, message, input, actions };
+  return { root, title, message, input, actions, checkWrap, checkInput, checkLabel };
 }
 
 /** The popover button for one action ('confirm' / 'cancel'), if rendered. */
@@ -1167,6 +1179,9 @@ suite('chat client logic: tab strip (stub DOM)', () => {
     els.tabStrip.appendChild(els.tabs);
     const { NS, doc } = loadClient(els);
     NS.tabs.init();
+    // Groups start suspended until boot knows whether the restore card is up; most of
+    // these tests exercise the normal (no-restore) state.
+    NS.tabs.setGroupsSuspended(false);
     NS.popover.install();
     return { NS, els, doc, pop };
   }
@@ -1588,6 +1603,192 @@ suite('chat client logic: tab strip (stub DOM)', () => {
     dropAt(els.tabStrip, box.mids[1] + 5);
     assert.deepStrictEqual(orderOf(els), ['s1', 's2', 's3']);
     assert.strictEqual(posted.filter(m => m.type === 'setUiPref').length, 0, 'an unchanged order is not a write');
+  });
+
+  // [CUSTOM- 2026-12-03 页签分组（群组模式）：分组段、组图标收起、归属与持久化。
+  test('groups render as segments; the pill collapses its members and persists', () => {
+    const { NS, els } = tabStrip();
+    const posted: Array<Record<string, unknown>> = [];
+    NS.bridge.post = (message: Record<string, unknown>) => { posted.push(message); };
+    NS.tabs.setSessions([summary('s1'), summary('s2'), summary('s3')]);
+    NS.tabs.applyPrefs({
+      tabGroups: {
+        groups: [
+          { id: 'g1', name: 'Core work', color: 'blue' },
+          { id: 'g2', name: 'Ops', color: 'red' },
+        ],
+        assignments: { s1: 'g1', s2: 'g1', s3: 'g2' },
+        collapsed: [],
+      },
+    });
+
+    let segments = els.tabs.querySelectorAll('.tab-group');
+    assert.strictEqual(segments.length, 2, 'one segment per group');
+    const first = segments.find(s => s.getAttribute('data-group-id') === 'g1')!;
+    const pill = first.querySelector('[data-group-pill]')!;
+    assert.strictEqual(first.querySelectorAll('.tab').length, 2, 'both members sit inside the segment');
+    assert.strictEqual(pill.getAttribute('aria-expanded'), 'true');
+    assert.strictEqual(pill.querySelector('.tab-group-badge')!.textContent, 'CW',
+      'the group badge is derived from the name');
+
+    dispatchClick(pill, {});
+    segments = els.tabs.querySelectorAll('.tab-group');
+    const collapsed = segments.find(s => s.getAttribute('data-group-id') === 'g1')!;
+    assert.strictEqual(collapsed.querySelectorAll('.tab').length, 0, 'collapsing hides the members');
+    assert.strictEqual(
+      collapsed.querySelector('[data-group-pill]')!.getAttribute('aria-expanded'), 'false');
+    const saved = posted.filter(m => m.type === 'setUiPref').pop() as {
+      tabGroups: { collapsed: string[]; groups: unknown[] };
+    };
+    assert.deepStrictEqual(saved.tabGroups.collapsed, ['g1']);
+    assert.strictEqual(saved.tabGroups.groups.length, 2, 'the groups travel with the collapse state');
+  });
+
+  test('creating a group from a session moves it into that segment and persists', () => {
+    const { NS, els } = tabStrip();
+    const posted: Array<Record<string, unknown>> = [];
+    NS.bridge.post = (message: Record<string, unknown>) => { posted.push(message); };
+    NS.tabs.setSessions([summary('s1'), summary('s2')]);
+
+    const groupId = NS.tabs.createGroupForSession('s1', 'Alpha') as string;
+    assert.ok(groupId, 'a group id comes back');
+    const segments = els.tabs.querySelectorAll('.tab-group');
+    const groupSegment = segments.find(s => s.getAttribute('data-group-id') === groupId)!;
+    assert.strictEqual(groupSegment.querySelectorAll('.tab').length, 1);
+    assert.strictEqual(groupSegment.querySelector('.tab')!.getAttribute('data-session-id'), 's1');
+    const saved = posted.filter(m => m.type === 'setUiPref').pop() as {
+      tabGroups: { groups: Array<{ name: string }>; assignments: Record<string, string> };
+    };
+    assert.strictEqual(saved.tabGroups.groups[0].name, 'Alpha');
+    assert.strictEqual(saved.tabGroups.assignments.s1, groupId);
+
+    NS.tabs.removeSessionFromGroup('s1');
+    const after = els.tabs.querySelectorAll('.tab-group')
+      .find(s => s.getAttribute('data-group-id') === groupId)!;
+    assert.strictEqual(after.querySelectorAll('.tab').length, 0,
+      'the empty group keeps its pill so it stays manageable');
+    assert.strictEqual(els.tabs.querySelectorAll('.tab').length, 2,
+      'both sessions are back in the ungrouped run');
+  });
+
+  test('groups stay hidden while the restore card is up', () => {
+    const { NS, els } = tabStrip();
+    NS.tabs.setSessions([summary('s1'), summary('s2')]);
+    NS.tabs.applyPrefs({
+      tabGroups: {
+        groups: [{ id: 'g1', name: 'Core', color: 'blue' }],
+        assignments: { s1: 'g1' },
+        collapsed: [],
+      },
+    });
+    NS.tabs.setGroupsSuspended(true);
+    assert.strictEqual(els.tabs.querySelectorAll('.tab-group[data-group-id]').length, 0,
+      'no group icons before the user answers the restore prompt');
+    NS.tabs.setGroupsSuspended(false);
+    assert.strictEqual(els.tabs.querySelectorAll('.tab-group[data-group-id]').length, 1,
+      'Restore brings the group segments back with the tabs');
+  });
+
+  test('a tab can be dragged into another group and back out to ungrouped', () => {
+    const { NS, els } = tabStrip();
+    const posted: Array<Record<string, unknown>> = [];
+    NS.bridge.post = (message: Record<string, unknown>) => { posted.push(message); };
+    NS.tabs.setSessions([summary('s1'), summary('s2'), summary('s3')]);
+    NS.tabs.applyPrefs({
+      tabGroups: {
+        groups: [{ id: 'g1', name: 'Core', color: 'blue' }],
+        assignments: { s1: 'g1' },
+        collapsed: [],
+      },
+    });
+    const layout = () => {
+      const segments = els.tabs.querySelectorAll('.tab-group');
+      const plain = segments.find(s => !s.getAttribute('data-group-id'))!;
+      const group = segments.find(s => s.getAttribute('data-group-id') === 'g1')!;
+      plain.rectLeft = 100; plain.rectWidth = 120;
+      group.rectLeft = 240; group.rectWidth = 120;
+      const tabs = els.tabs.querySelectorAll('.tab');
+      for (let i = 0; i < tabs.length; i++) {
+        tabs[i].rectLeft = 100 + i * 60; tabs[i].rectWidth = 40;
+      }
+      return { tabs };
+    };
+
+    let view = layout();
+    const s2 = view.tabs.find(t => t.getAttribute('data-session-id') === 's2')!;
+    s2.dispatch('dragstart', { target: s2, preventDefault: () => {}, dataTransfer: { setData: () => {} } });
+    dragOver(els.tabStrip, 260);
+    dropAt(els.tabStrip, 260);
+    let saved = posted.filter(m => m.type === 'setUiPref').pop() as {
+      tabOrder: string[]; tabGroups: { assignments: Record<string, string> };
+    };
+    assert.strictEqual(saved.tabGroups.assignments.s2, 'g1', 'dropped into the target group');
+    assert.ok(saved.tabOrder.indexOf('s2') >= 0);
+
+    view = layout();
+    const s1 = view.tabs.find(t => t.getAttribute('data-session-id') === 's1')!;
+    s1.dispatch('dragstart', { target: s1, preventDefault: () => {}, dataTransfer: { setData: () => {} } });
+    dragOver(els.tabStrip, 500);
+    dropAt(els.tabStrip, 500);
+    saved = posted.filter(m => m.type === 'setUiPref').pop() as typeof saved;
+    assert.strictEqual(saved.tabGroups.assignments.s1, undefined, 'dropped outside → back to ungrouped');
+  });
+
+  test('a group pill can be dragged to reorder the group segments', () => {
+    const { NS, els } = tabStrip();
+    const posted: Array<Record<string, unknown>> = [];
+    NS.bridge.post = (message: Record<string, unknown>) => { posted.push(message); };
+    NS.tabs.setSessions([summary('s1'), summary('s2')]);
+    NS.tabs.applyPrefs({
+      tabGroups: {
+        groups: [
+          { id: 'g1', name: 'Core', color: 'blue' },
+          { id: 'g2', name: 'Ops', color: 'red' },
+        ],
+        assignments: { s1: 'g1', s2: 'g2' },
+        collapsed: [],
+      },
+    });
+    let segments = els.tabs.querySelectorAll('.tab-group')
+      .filter(s => s.getAttribute('data-group-id'));
+    segments[0].rectLeft = 100; segments[0].rectWidth = 80;
+    segments[1].rectLeft = 240; segments[1].rectWidth = 80;
+    const pill = segments[1].querySelector('[data-group-pill]')!;
+    pill.dispatch('dragstart', {
+      target: pill, preventDefault: () => {}, stopPropagation: () => {},
+      dataTransfer: { setData: () => {} },
+    });
+    dragOver(els.tabStrip, 110);
+    dropAt(els.tabStrip, 110);
+    const saved = posted.filter(m => m.type === 'setUiPref').pop() as {
+      tabGroups: { groups: Array<{ id: string }> };
+    };
+    assert.deepStrictEqual(saved.tabGroups.groups.map(g => g.id), ['g2', 'g1'],
+      'the dragged group moves to the pointer slot');
+    segments = els.tabs.querySelectorAll('.tab-group').filter(s => s.getAttribute('data-group-id'));
+    assert.strictEqual(segments[0].getAttribute('data-group-id'), 'g2');
+  });
+
+  test('collapsing the active group falls focus back to the nearest visible tab', () => {
+    const { NS } = tabStrip();
+    const posted: Array<Record<string, unknown>> = [];
+    NS.bridge.post = (message: Record<string, unknown>) => { posted.push(message); };
+    NS.tabs.setSessions([summary('s1'), summary('s2'), summary('s3')]);
+    NS.tabs.applyPrefs({
+      tabGroups: {
+        groups: [{ id: 'g1', name: 'A', color: 'blue' }],
+        assignments: { s1: 'g1', s2: 'g1' },
+        collapsed: [],
+      },
+    });
+    NS.tabs.setFocus(summary('s1'));
+    posted.length = 0;
+
+    NS.tabs.toggleGroupCollapse('g1');
+    assert.ok(posted.some(m => m.type === 'focusSession' && m.sessionId === 's3'),
+      'the focused tab was hidden, so the nearest visible one takes over');
+    assert.ok(!posted.some(m => m.type === 'focusSession' && m.sessionId === 's2'),
+      'a hidden member is not a candidate');
   });
 
   test('a saved order wins; ids it does not mention keep the host order after them (198)', () => {
@@ -4020,11 +4221,11 @@ suite('chat client logic: composer input bar (stub DOM)', () => {
     };
   }
 
-  test('clicking the ring opens the context tip with numbers, chart and actions', () => {
+  test('hovering the ring opens the context tip with numbers, chart and actions', () => {
     const { NS, contextMeter, contextTip } = composerBar();
     NS.composer.setFocus(session('s-1'), { availableCommands: [], configOptions: [], usage: tipUsage() });
-    assert.strictEqual(contextTip.hidden, true, 'closed until asked');
-    contextMeter.dispatch('click', { preventDefault: () => {} });
+    assert.strictEqual(contextTip.hidden, true, 'closed until hovered');
+    contextMeter.dispatch('mouseenter', {});
     assert.strictEqual(contextTip.hidden, false);
     assert.strictEqual(contextMeter.getAttribute('aria-expanded'), 'true');
     assert.strictEqual(contextTip.querySelector('.context-tip-ring-text')!.textContent, '45');
@@ -4044,6 +4245,27 @@ suite('chat client logic: composer input bar (stub DOM)', () => {
     assert.match(contextTip.textContent, /50%/);
   });
 
+  // [CUSTOM- 2026-12-03 用户要求：点击重新加回来（钉住 / 再点关闭），并给圆环补点击反馈。
+  test('hover previews, a click pins the tip, a second click closes, and clicks flash the ring', () => {
+    const { NS, contextMeter, contextTip } = composerBar();
+    NS.composer.setFocus(session('s-1'), { availableCommands: [], configOptions: [], usage: tipUsage() });
+
+    contextMeter.dispatch('mouseenter', {});
+    assert.strictEqual(contextTip.hidden, false, 'hover opens a preview');
+
+    contextMeter.dispatch('click', { preventDefault: () => {} });
+    assert.strictEqual(contextTip.hidden, false, 'the click pins the preview instead of closing it');
+    assert.strictEqual(contextMeter.getAttribute('data-tap'), '', 'the click leaves a visible pulse marker');
+    contextMeter.dispatch('mouseleave', {});
+    assert.strictEqual(contextTip.hidden, false, 'a pinned tip ignores mouseleave');
+
+    contextMeter.dispatch('click', { preventDefault: () => {} });
+    assert.strictEqual(contextTip.hidden, true, 'a second click closes');
+
+    contextMeter.dispatch('mouseenter', {});
+    assert.strictEqual(contextTip.hidden, false, 'hover still previews after closing');
+  });
+
   // [CUSTOM- 2026-11-12 用户报：Tip 应该贴着圆环按钮上方，而不是对齐整个输入卡。
   // 位置是相对定位祖先（.composer-inner）算出来的两个像素值：右缘对齐圆环右缘，
   // 底边在圆环顶上方 6px。
@@ -4059,7 +4281,7 @@ suite('chat client logic: composer input bar (stub DOM)', () => {
     contextMeter.rectTop = 560;
     contextMeter.rectHeight = 24;
 
-    contextMeter.dispatch('click', { preventDefault: () => {} });
+    contextMeter.dispatch('mouseenter', {});
     assert.strictEqual(contextTip.style.right, '40px', 'the right edge lines up with the ring');
     assert.strictEqual(contextTip.style.bottom, '46px', 'the bottom sits 6px above the ring');
   });
@@ -4068,7 +4290,7 @@ suite('chat client logic: composer input bar (stub DOM)', () => {
     const { NS, contextMeter, contextTip, docListeners } = composerBar();
     NS.composer.setFocus(session('s-1'), { availableCommands: [], configOptions: [], usage: tipUsage() });
     const openTip = () => {
-      contextMeter.dispatch('click', { preventDefault: () => {} });
+      contextMeter.dispatch('mouseenter', {});
       assert.strictEqual(contextTip.hidden, false);
     };
 
@@ -4100,7 +4322,7 @@ suite('chat client logic: composer input bar (stub DOM)', () => {
       usage: tipUsage(),
     });
     NS.composer.setRunning(true);
-    contextMeter.dispatch('click', { preventDefault: () => {} });
+    contextMeter.dispatch('mouseenter', {});
     assert.strictEqual(contextTip.querySelector('.context-tip-compact')!.disabled, true,
       'the host rejects a second prompt while a turn runs');
 
@@ -4112,7 +4334,7 @@ suite('chat client logic: composer input bar (stub DOM)', () => {
       [{ type: 'sendPrompt', sessionId: 's-1', text: '/compact' }]);
     assert.strictEqual(contextTip.hidden, true, 'the panel closes after asking');
 
-    contextMeter.dispatch('click', { preventDefault: () => {} });
+    contextMeter.dispatch('mouseenter', {});
     const dashboard = contextTip.querySelector('.context-tip-dashboard')!;
     contextTip.dispatch('click', { target: dashboard });
     assert.ok(sent.some(m => m.type === 'openDashboard'), 'the dashboard link is a host message');
@@ -4123,7 +4345,7 @@ suite('chat client logic: composer input bar (stub DOM)', () => {
     NS.composer.setFocus(session('s-1'), {
       availableCommands: [], configOptions: [], usage: tipUsage(),
     });
-    contextMeter.dispatch('click', { preventDefault: () => {} });
+    contextMeter.dispatch('mouseenter', {});
     assert.ok(!contextTip.querySelector('.context-tip-compact'),
       'a Codex-style session without /compact must not send it as plain text');
   });
@@ -4355,6 +4577,32 @@ suite('chat client logic: draft composer options (stub DOM)', () => {
     const items = slashPopup.querySelectorAll('.slash-item');
     assert.strictEqual(items.length, 1, 'the command list opens');
     assert.match(items[0].textContent, /compact/);
+  });
+
+  // [CUSTOM- 2026-12-02 用户报：点 "/" 弹出的列表项点了没反应；再点 "/" 也关不掉。
+  // 前者是 mouseenter 重建 DOM 把待点击的行摘掉了（click 不派发给它），现在悬停只改
+  // active 类；后者是按钮只开不关，现在同一个开关。
+  test('the "/" button toggles the list and a row click inserts the command', () => {
+    const { NS, input, slashPopup, slashBtn, docListeners } = draftComposer();
+    NS.composer.setDraft(draft('d1'));
+    NS.composer.setDraftOptions({ draftId: 'd1', ...snapshot() });
+
+    dispatchClick(slashBtn, docListeners);
+    assert.strictEqual(slashPopup.hidden, false, 'first click opens');
+    const item = slashPopup.querySelector('.slash-item')!;
+    item.dispatch('mouseenter', {});
+    assert.strictEqual(slashPopup.querySelector('.slash-item'), item,
+      'hovering must keep the row node alive (otherwise the click target vanishes)');
+    assert.match(item.className, /active/);
+
+    dispatchClick(slashBtn, docListeners);
+    assert.strictEqual(slashPopup.hidden, true, 'a second click on "/" closes');
+
+    dispatchClick(slashBtn, docListeners);
+    const reopened = slashPopup.querySelector('.slash-item')!;
+    reopened.dispatch('click', { preventDefault: () => {} });
+    assert.strictEqual(input.value, '/compact ', 'the picked command lands in the box');
+    assert.strictEqual(slashPopup.hidden, true);
   });
 
   // [CUSTOM- 斜杠面板只看第一行（2026-11-12 用户报）。
@@ -6174,6 +6422,29 @@ suite('chat client logic: connect card (stub DOM, )', () => {
     // [CUSTOM- Connected means the card is a "go type below" sign, not a
     // settings form: the switch belongs to the state where it can still do something.
     assert.strictEqual(els.autoConnectRow.hidden, true, 'no setting to fiddle with once connected');
+  });
+
+  // [CUSTOM- 2026-12-02 用户报：点 "Restore N sessions" 后、会话还没恢复完时卡片写着
+  // "X is ready"，看起来像已经恢复好了。恢复中必须是一个独立的等待相位。
+  test('restoring keeps the ready sign away until the host reports the end', () => {
+    const { NS, els } = cardWith();
+    NS.stateCard.noteBoot({ agentConnected: true, autoConnect: false, focused: false });
+    NS.stateCard.setRestore({
+      sessions: [{ sessionId: 's-1', agentName: 'Claude Code', title: 'Old chat' }],
+      pref: 'ask',
+      askable: false,
+    });
+    NS.stateCard.setRestoring(true);
+
+    assert.strictEqual(NS.stateCard.phase(), 'restoring');
+    assert.strictEqual(els.stateTitle.textContent, 'Restoring 1 session…');
+    assert.strictEqual(els.stateHint.textContent, 'Bringing back the sessions from your last window.');
+    assert.strictEqual(els.stateBusy.hidden, false, 'spinner while restoring');
+    assert.strictEqual(els.stateActions.hidden, true);
+    assert.strictEqual(els.autoConnectRow.hidden, true);
+
+    NS.stateCard.setRestoring(false);
+    assert.strictEqual(NS.stateCard.phase(), 'ready', 'the host said it is done');
   });
 
   test('the switch stays put while connecting', () => {
@@ -8360,8 +8631,8 @@ suite('chat client logic: context menu items (stub DOM, )', () => {
     return { NS, posted, pop, messages, win: harness.win, doc: harness.doc };
   }
 
-  function labels(items: Array<{ label: string }>): string {
-    return items.map(i => i.label).join(' / ');
+  function labels(items: Array<{ label?: string; separator?: boolean }>): string {
+    return items.filter(i => !i.separator).map(i => i.label).join(' / ');
   }
 
   // [CUSTOM- 2026-11-16] 放大层右键：复制图片 / 关闭。
@@ -8586,12 +8857,12 @@ suite('chat client logic: context menu items (stub DOM, )', () => {
     tabLabel.textContent = 'alpha one';
     tab.appendChild(tabLabel);
 
-    const items = NS.contextMenu.itemsFor(tabLabel) as Array<{
-      label: string; disabled?: boolean; run: (event?: unknown) => void;
-    }>;
+    const items = (NS.contextMenu.itemsFor(tabLabel) as Array<{
+      label: string; disabled?: boolean; separator?: boolean; run: (event?: unknown) => void;
+    }>).filter(item => !item.separator);
     assert.strictEqual(labels(items),
       'Rename / Mark as unread / New Session to the Right / New Session in This Folder / Duplicate / '
-      + 'Open working directory / Copy working directory / Copy Session ID / Close');
+      + 'Group / Open working directory / Copy working directory / Copy Session ID / Close');
 
     // 0 Rename：先出面板内输入浮层，提交时才发消息。
     items[0].run();
@@ -8631,13 +8902,13 @@ suite('chat client logic: context menu items (stub DOM, )', () => {
     items[4].run();
     assert.deepStrictEqual(posted[before], { type: 'duplicateSession', sessionId: 's1' },
       '复制会话走 session/fork（保留上下文与消息记录）');
-    items[5].run();
+    items[6].run();
     assert.deepStrictEqual(posted[before + 1], { type: 'openDirectory', path: '/work/alpha' },
       'Open working directory 把 data-cwd 交给宿主，由宿主用文件管理器打开');
-    items[6].run();
+    items[7].run();
     assert.deepStrictEqual(posted[before + 2], { type: 'copy', text: '/work/alpha' },
       'Copy working directory 拷的是 data-cwd');
-    items[7].run();
+    items[8].run();
     assert.deepStrictEqual(posted[before + 3], { type: 'copy', text: 's1' },
       '复制的是数据上的 sessionId，不是标签文字');
 
@@ -8658,6 +8929,56 @@ suite('chat client logic: context menu items (stub DOM, )', () => {
     draft.setAttribute('data-draft-id', 'd1');
     const draftItems = NS.contextMenu.itemsFor(draft) as Array<{ label: string }>;
     assert.strictEqual(labels(draftItems), 'Close', '草稿没有会话可新建/复制/改名');
+  });
+
+  // [CUSTOM- 2026-12-03 分组：页签右键的「Group」一级菜单 + 组图标的颜色二级菜单。
+  test('tab menu creates/moves groups; the pill menu renames and recolors them', () => {
+    const { NS, posted, pop } = withEntry();
+    const tab = new StubNode('button');
+    tab.className = 'tab';
+    tab.setAttribute('data-session-id', 's1');
+
+    let items = NS.contextMenu.itemsFor(tab) as Array<{
+      label: string; disabled?: boolean; children?: Array<{
+        label: string; disabled?: boolean; swatch?: string; run: (event?: unknown) => void;
+      }>;
+      run: (event?: unknown) => void;
+    }>;
+    const groupMenu = items.find(i => i.label === 'Group');
+    assert.ok(groupMenu && groupMenu.children, `the tab menu has a Group submenu: ${labels(items)}`);
+    const create = groupMenu!.children!.find(i => i.label === 'New Group…');
+    assert.ok(create, 'new group lives in the submenu');
+    create!.run({});
+    pop.input.value = 'Core';
+    pop.input.dispatch('keydown', {
+      key: 'Enter', preventDefault: () => {}, stopPropagation: () => {},
+    });
+    const saved = posted.filter(m => m.type === 'setUiPref').pop() as {
+      tabGroups: { groups: Array<{ id: string; name: string; color: string }>; assignments: Record<string, string> };
+    };
+    assert.strictEqual(saved.tabGroups.groups[0].name, 'Core');
+    const groupId = saved.tabGroups.groups[0].id;
+    assert.strictEqual(saved.tabGroups.assignments.s1, groupId);
+
+    items = NS.contextMenu.itemsFor(tab) as typeof items;
+    const groupMenu2 = items.find(i => i.label === 'Group')!;
+    assert.ok(groupMenu2.children!.some(i => i.label === 'In Group: Core' && i.disabled),
+      `the current group is shown disabled: ${labels(groupMenu2.children!)}`);
+    assert.ok(groupMenu2.children!.some(i => i.label === 'Remove from Group'));
+
+    const pill = new StubNode('button');
+    pill.className = 'tab-group-pill';
+    pill.setAttribute('data-group-pill', '');
+    pill.setAttribute('data-group-id', groupId);
+    const pillItems = NS.contextMenu.itemsFor(pill) as typeof items;
+    assert.strictEqual(pillItems[0].label, 'Rename Group…');
+    const colorMenu = pillItems.find(i => i.label === 'Color');
+    assert.ok(colorMenu && colorMenu.children, 'colors live in a submenu');
+    assert.ok(colorMenu!.children!.some(i => i.label === 'Blue' && i.disabled && i.swatch));
+    colorMenu!.children!.find(i => i.label === 'Purple')!.run();
+    const recolored = posted.filter(m => m.type === 'setUiPref').pop() as typeof saved;
+    assert.strictEqual(recolored.tabGroups.groups[0].color, 'purple');
+    assert.ok(pillItems.some(i => i.label === 'Delete Group'));
   });
 
   test('Side tab menus retain only copy and close actions', () => {

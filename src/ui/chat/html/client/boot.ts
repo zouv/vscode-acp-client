@@ -103,11 +103,17 @@ export const bootClient = `
 
   /** 把"可恢复的会话 / 设置值 / 现在问不问"同步给卡片（问不问取决于面板是否空着）。 */
   function syncRestore() {
+    var askable = !restoreAnswered && !currentSessionId && !focusedDraftId;
+    // [CUSTOM- 2026-12-03] 恢复卡片还开着时先不显示分组图标：用户选 Restore 才把
+    // 分组和会话页签一起带回来，选 New session 则分组一起丢弃（见 restoreChoice）。
+    if (NS.tabs && NS.tabs.setGroupsSuspended) {
+      NS.tabs.setGroupsSuspended(askable && recoverSessions.length > 0 && restorePref !== 'never');
+    }
     if (!NS.stateCard || !NS.stateCard.setRestore) { return; }
     NS.stateCard.setRestore({
       sessions: recoverSessions,
       pref: restorePref,
-      askable: !restoreAnswered && !currentSessionId && !focusedDraftId,
+      askable: askable,
     });
   }
 
@@ -126,6 +132,7 @@ export const bootClient = `
     }
     if (kind === 'fresh') {
       NS.bridge.post({ type: 'dismissSessions' });
+      if (NS.tabs && NS.tabs.discardGroups) { NS.tabs.discardGroups(); }
       if (NS.draft && NS.draft.start) { NS.draft.start(); }
       if (NS.composer && NS.composer.focusInput) { NS.composer.focusInput(); }
       syncRestore();
@@ -133,6 +140,10 @@ export const bootClient = `
     }
     NS.bridge.post({ type: 'startRestore' });
     if (NS.tabs && NS.tabs.setRestoring) { NS.tabs.setRestoring(recoverSessions.slice()); }
+    // [CUSTOM- 2026-12-02 恢复期间面板必须说"正在恢复"：会话还没 load 完时
+    // 空态卡片原本会滑到 "X is ready"，看起来像已经恢复好了。宿主 load 完（或失败）
+    // 回 restoreFinished { snapshot: true }，见下面的消息分支。
+    if (NS.stateCard && NS.stateCard.setRestoring) { NS.stateCard.setRestoring(true); }
     syncRestore();
   }
 
@@ -427,12 +438,17 @@ export const bootClient = `
     NS.tabs.setDrafts(drafts, focusedDraftId);
   }
 
-  /** Open a new draft and focus it. 'initialCwd' pre-fills the directory. */
-  function startDraft(initialCwd) {
+  /** Open a new draft and focus it. 'initialCwd' / 'initialAgent' pre-fill it. */
+  function startDraft(initialCwd, initialAgent) {
     var draft = {
       draftId: 'draft-' + draftSeed + '-' + (++draftSeq),
       // New sessions use the configured default agent, not whichever session is focused.
-      agentName: NS.tabs && NS.tabs.defaultAgentName ? NS.tabs.defaultAgentName() : null,
+      // [CUSTOM- 2026-12-02] …unless the caller names one explicitly ('New Session in
+      // This Folder' inherits the source session's agent). That choice is PINNED so the
+      // next default-agent broadcast (applyAgentChoices) does not silently reset it.
+      agentName: initialAgent
+        || (NS.tabs && NS.tabs.defaultAgentName ? NS.tabs.defaultAgentName() : null),
+      agentPinned: !!initialAgent,
       cwd: initialCwd || null,
       additionalDirectories: [],
       // [CUSTOM- 2026-11-13] 'vac.autoAddWorkspaceFolders' seeds the other roots
@@ -669,6 +685,11 @@ export const bootClient = `
       if (restored.sessionId && NS.tabs && NS.tabs.finishRestore) {
         NS.tabs.finishRestore(restored.sessionId, restored.ok !== false);
       }
+      // [CUSTOM- 2026-12-02 "Restore N sessions" 的快照恢复结局（宿主标 snapshot:true）：
+      // 无论成败都把状态卡从"正在恢复"放下来，转回 ready / 具体错误。
+      if (restored.snapshot && NS.stateCard && NS.stateCard.setRestoring) {
+        NS.stateCard.setRestoring(false);
+      }
       return;
     }
 
@@ -753,6 +774,10 @@ export const bootClient = `
       // [CUSTOM- 另一个面点了 New session（或清掉了恢复快照）：本面的恢复卡片也必须退场，
       // 否则它会留下一个点不动的死卡片。正在恢复的本地 tab 不清 —— 那些仍然可以点开。
       case 'sessionsDismissed':
+        // [CUSTOM- 2026-12-03 另一个面选了 New session：页签分组与快照一起丢弃。
+        if (recoverSessions.length > 0 && NS.tabs && NS.tabs.discardGroups) {
+          NS.tabs.discardGroups();
+        }
         recoverSessions = [];
         restoreAnswered = true;
         syncRestore();

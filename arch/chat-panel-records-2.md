@@ -271,7 +271,7 @@ hide 与恢复都不报。"变量=0 而卡片可见"于是可达。
   键盘用户（Shift+F10）走这里同一对动作、同一个出口。
 
 **会话 tab 的菜单项（211，2026-10-29 重排）**：顺序固定为 `Rename` → `Mark as unread` →
-`New Session in This Folder` → `Duplicate` → `Copy working directory` → `Copy Session ID` →
+`New Session in This Folder` → `Duplicate` → 分组项 → `Copy working directory` → `Copy Session ID` →
 `Close`。`Close` = `NS.tabs.closeTabNode`（按 kind 分派：草稿=丢弃 / 待恢复=本地忘掉 /
 真会话=closeSession，与 tab 上的 × 同一条路）；`Rename` = 发 212 的
 `renameSession {sessionId, currentTitle}`（初值取 `.tab-label` 上**看得见**的标题，同源原则），
@@ -279,6 +279,14 @@ hide 与恢复都不报。"变量=0 而卡片可见"于是可达。
 **`Mark as unread`** 发 `markUnread {sessionId}` → 宿主把它加进 `unread` 集合（与后台输出同一个
 浅绿 attention 点），聚焦到该会话时由 `active-session-changed` 清掉；已经是未读时置灰。
 **`Copy working directory`** 读 tab 上的 `data-cwd`（`tabs.ts` 渲染时写入），没有 cwd 时置灰。
+**分组项（2026-12-03）**：页签菜单里只有一个 **Group** 一级菜单（`contextMenu.ts` 的 `openSub` 二级菜单），
+其下是 `New Group…`（面板内输入名称后新建并加入，提示徽标只显示前两个字）、
+每个已有分组的 `Move to <组名>`（当前组显示为禁用的 `In Group: <组名>`）与 `Remove from Group`；
+待恢复 tab（`data-restore-id`）也有这一组，草稿没有。右键组图标走 `groupPillItems`：
+`Rename Group…`、**Color** 二级菜单（每项带颜色块，当前色禁用）、`Delete Group`
+（面板内确认，成员回到未分组；确认框有「Also close the sessions in this group」勾选项，
+默认不勾）。归属与组配置由 `tabs.ts` 持有，菜单只收集意图。页签菜单在语义分组之间插入
+`.ctx-sep` 分隔线；记录区里的 Markdown 链接（`[data-href]`）右键新增 **Copy link address**。
 **首版曾按用户早先口述做了 `Remove`（归档+忘掉+关闭），用户随后更正
 "要的是 Rename 不是 Remove"，已整条删除**（包含 `removeSession` 消息）。
 
@@ -294,6 +302,10 @@ hide 与恢复都不报。"变量=0 而卡片可见"于是可达。
 tab 的悬停提示改为自绘浮层：标题正常色、**SessionId 灰色**（`tabs.ts` 的 `showTip`）；
 **2026-11-22** 起 sessionId 前再带该会话 agent 的品牌图标（`icon: agentKind`，草稿/待恢复同样带），
 页签本身仍不加图标（避免每个 tab 变长）。
+**2026-12-02**：`New Session in This Folder` 不再只继承目录 —— 真会话 tab 渲染时写入
+`data-agent`，右键时把该 agent 名作为 `NS.draft.start(cwd, agent)` 的第二参传入；
+草稿因此被 `agentPinned` 钉住（后续 `applyAgentChoices` 不会把它改回默认），地址栏的
+Agent 图标仍可改。`New Session to the Right` 没有源目录，维持默认 agent。
 
 **历史行的悬停动作（212，仅悬停显示）**：`sessionMenu.renderList` 把每行包进
 `.session-row`（`position: relative`），动作层 `.row-actions` 是**行的兄弟**（button 不能嵌

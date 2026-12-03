@@ -46,6 +46,7 @@ import type {
   SessionSummary,
   SettingItem,
   SettingOption,
+  TabGroupsPref,
   TranscriptSnapshotWire,
   UiPrefs,
 } from './protocol';
@@ -178,7 +179,7 @@ const SCOPED_UI_PREF_KEYS = [
   'outlineTab',
   'autoExpandBySession', 'autoExpandDefault',
 ] as const;
-const MAIN_SCOPED_UI_PREF_KEYS = [...SCOPED_UI_PREF_KEYS, 'tabOrder'] as const;
+const MAIN_SCOPED_UI_PREF_KEYS = [...SCOPED_UI_PREF_KEYS, 'tabOrder', 'tabGroups'] as const;
 const GLOBAL_UI_PREF_KEYS = [
   'autoExpandKinds', 'autoExpandToolHeight', 'autoExpandThoughtHeight',
   'flatTools', 'findAllCards', 'composerMaxWidth', 'inputMaxHeight', 'sendKey',
@@ -1197,7 +1198,19 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         log(`${LOG_PREFIX}: restoring the open-session snapshot (${sessions.length} tab(s), loading ${target ?? 'none'} now)`);
         if (target) {
           const entry = sessions.find(s => s.sessionId === target);
-          if (entry) { void this.openSnapshotSession(entry); }
+          if (entry) {
+            // [CUSTOM- 2026-12-02 The client keeps a "Restoring…" card up until this
+            // comes back. It must fire on success AND failure, or the card never
+            // leaves the restoring phase.
+            void this.openSnapshotSession(entry).then(
+              ok => this.post({ type: 'restoreFinished', sessionId: target, ok, snapshot: true }, from),
+              () => this.post({ type: 'restoreFinished', sessionId: target, ok: false, snapshot: true }, from),
+            );
+          } else {
+            this.post({ type: 'restoreFinished', sessionId: target, ok: false, snapshot: true }, from);
+          }
+        } else {
+          this.post({ type: 'restoreFinished', sessionId: '', ok: false, snapshot: true }, from);
         }
         return;
       }
@@ -1382,6 +1395,8 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         const mode = (msg as { outlineMode?: unknown }).outlineMode;
         const outlineWidth = Number((msg as { outlineWidth?: unknown }).outlineWidth);
         const tabOrder = (msg as { tabOrder?: unknown }).tabOrder;
+        // [CUSTOM- 2026-12-03] 页签分组（组定义 / 归属 / 收起）与 tabOrder 同一条记录。
+        const tabGroups = (msg as { tabGroups?: unknown }).tabGroups;
         // [CUSTOM- Times（第三个写者，同一条记录）：整份表 + 一个默认值。
         const timesBySession = (msg as { timesBySession?: unknown }).timesBySession;
         const timesDefault = (msg as { timesDefault?: unknown }).timesDefault;
@@ -1420,6 +1435,10 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         // （undefined 键会让 globalState 里那条记录读起来像"写过但没值"，也会让断言多出一堆噪声）。
         const order = tabOrder === undefined ? previous.tabOrder : sanitizeTabOrder(tabOrder);
         if (order !== undefined) { next.tabOrder = order; }
+        // An object (even `{}`) is an explicit write: deleting every group must persist.
+        // Only a missing field means "this message did not touch groups".
+        const groups = tabGroups === undefined ? previous.tabGroups : sanitizeTabGroups(tabGroups);
+        if (groups !== undefined) { next.tabGroups = groups; }
         const times = timesBySession === undefined ? previous.timesBySession : sanitizeSessionFlags(timesBySession);
         if (times !== undefined) { next.timesBySession = times; }
         const def = timesDefault === undefined ? previous.timesDefault : timesDefault === true;
@@ -4948,10 +4967,10 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
    * · 它**不动**其它已打开的会话（历史选择器有"替换语义"，恢复是"多开"）；
    * · 失败（会话在 agent 侧已经没了/转录被删）时把这一条从快照里摘掉，别下次再拿它问用户。
    */
-  private async openSnapshotSession(entry: RecoverableSession): Promise<void> {
+  private async openSnapshotSession(entry: RecoverableSession): Promise<boolean> {
     const agent = this.panelAgent(entry.agentName);
-    if (!agent) { return; }
-    if (this.openingHistorySessions.has(entry.sessionId)) { return; }
+    if (!agent) { return false; }
+    if (this.openingHistorySessions.has(entry.sessionId)) { return false; }
     this.openingHistorySessions.add(entry.sessionId);
     try {
       await this.preloadTranscriptTimes(agent, entry.sessionId, entry.cwd);
@@ -4964,6 +4983,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         this.sessionManager.getHistoryStore()?.setAdditionalDirectories(
           opened.agentName, entry.sessionId, opened.additionalDirectories);
       }
+      return true;
     } catch (e) {
       log(`${LOG_PREFIX}: could not restore ${entry.sessionId}: ${(e as Error)?.message ?? String(e)}`);
       this.openSessions = {
@@ -4972,6 +4992,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       };
       this.globalState?.update(OPEN_SESSIONS_KEY, this.openSessions);
       this.reportError(null, e);
+      return false;
     } finally {
       this.openingHistorySessions.delete(entry.sessionId);
     }
@@ -6520,6 +6541,43 @@ function sanitizeTabOrder(value: unknown): string[] {
     if (out.length >= 200) { break; }
   }
   return out;
+}
+
+/** [CUSTOM- 2026-12-03] Grouped tab strip state is client-owned; the host only keeps it
+ * bounded and internally consistent (unique group ids, assignments only to live groups,
+ * collapsed only live groups). Invalid parts are dropped, never guessed. */
+export function sanitizeTabGroups(value: unknown): TabGroupsPref {
+  const raw = (value && typeof value === 'object') ? value as Record<string, unknown> : {};
+  const groups: TabGroupsPref['groups'] = [];
+  const ids = new Set<string>();
+  const rawGroups = Array.isArray(raw.groups) ? raw.groups : [];
+  for (const entry of rawGroups) {
+    if (!entry || typeof entry !== 'object') { continue; }
+    const group = entry as Record<string, unknown>;
+    const id = typeof group.id === 'string' ? group.id.slice(0, 64) : '';
+    if (!id || ids.has(id)) { continue; }
+    const name = typeof group.name === 'string' ? group.name.trim().slice(0, 80) : '';
+    const color = typeof group.color === 'string' ? group.color.slice(0, 24) : 'blue';
+    ids.add(id);
+    groups.push({ id, name: name || 'Group', color });
+    if (groups.length >= 100) { break; }
+  }
+  const assignments: Record<string, string> = {};
+  const rawAssignments = (raw.assignments && typeof raw.assignments === 'object')
+    ? raw.assignments as Record<string, unknown> : {};
+  for (const [sessionId, groupId] of Object.entries(rawAssignments)) {
+    if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 256) { continue; }
+    if (typeof groupId !== 'string' || !ids.has(groupId)) { continue; }
+    assignments[sessionId] = groupId;
+  }
+  const collapsed: string[] = [];
+  const rawCollapsed = Array.isArray(raw.collapsed) ? raw.collapsed : [];
+  for (const entry of rawCollapsed) {
+    if (typeof entry !== 'string' || !ids.has(entry) || collapsed.includes(entry)) { continue; }
+    collapsed.push(entry);
+    if (collapsed.length >= 100) { break; }
+  }
+  return { groups, assignments, collapsed };
 }
 
 /**

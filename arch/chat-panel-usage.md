@@ -12,6 +12,7 @@
 | 关注点 | 规则 |
 |---|---|
 | 圆环是入口 | `#contextMeter` 从 `div` 改成 `<button type="button">`（键盘可到达，`aria-haspopup="dialog"` / `aria-expanded` 由 client 维护）。不打开时 `title` 仍是那一行文本；`hidden` 判据不变（`!usage.size`）。 |
+| 悬停显示（2026-12-02 用户要求） | **只保留悬停**：`mouseenter` 圆环打开面板，指针移出圆环或面板后由 `scheduleHoverClose` 延迟 160ms 收起（跨过 6px 间隙进入面板会 `cancelHoverClose`）。**点击不再处理**（此前的"点击钉住 / 再点关闭"已按用户要求移除）；点面板外与 Esc 仍可关闭。 |
 | 谁产出数据 | 宿主 `usage/ContextStats.ts`（纯逻辑，不 import vscode）。`usage_update` 是 `used/size/cost/model/rateLimit` 的唯一写入者；`PromptResponse.usage` 是**本轮**累计（claude-agent-acp 在轮次激活时重置 `accumulatedUsage`，一轮内多条 assistant result 会 `+=`），直接记成 `lastTurn`，并给 `history` 追加一个采样点。**任何统计字段都不写回 `used`**（§4「上下文圆环只认 usage_update」）。 |
 | 压缩标记 | `compaction_update` 终态且无 `error` → `noteCompaction` 记下所处轮次；曲线在该轮画竖虚线 + ▼。失败压缩不算（上下文没被换掉）。 |
 | 速率额度 | `usage_update._meta["_claude/rateLimit"]`（此前主会话分支直接丢弃）→ 按 `rateLimitType` 保留最新一份，Tip 里画进度条；没有这份数据就整块不显示。 |

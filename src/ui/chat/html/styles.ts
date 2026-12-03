@@ -309,6 +309,59 @@ export function styles(): string {
   .tabs.compact .tab { padding: 4px 4px; gap: 4px; justify-content: center; }
   .tabs.compact .tab-label { display: none; }
   .tabs.compact.tight .tab-close { display: none; }
+  /* [CUSTOM- 2026-12-03 群组模式的分组段：组图标 + 成员页签连成一段。
+     底色与底线用低强度组色；组图标是圆角方形徽标，与页签里的圆形目录徽标区分层级。
+     组色只存 token id（--vac-group-color 指向 --vscode-charts-*），主题切换自动适配。 */
+  .tab-group {
+    /* 2026-12-03：组段必须**可收缩**（min-width 0 + flex-shrink 1），否则它会以
+       max-content 参与整条栏的宽度计算，导致明明还有空位也被判成溢出、整条页签压缩。 */
+    display: flex; align-items: center; flex: 0 1 auto; min-width: 0; gap: 2px;
+    position: relative; padding: 0 2px;
+    border-radius: 8px 8px 0 0;
+    background: color-mix(in srgb, var(--vac-group-color, var(--vscode-focusBorder)) 7%, transparent);
+  }
+  .tab-group.tab-group-plain { background: transparent; padding: 0; gap: 0; }
+  .tab-group::after {
+    content: ''; position: absolute; left: 4px; right: 4px; bottom: 0; height: 2px;
+    background: var(--vac-group-color); opacity: 0.9;
+  }
+  .tab-group.collapsed::after, .tab-group.tab-group-plain::after { display: none; }
+  .tab-group-pill {
+    flex: 0 0 auto; width: 30px; height: 24px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: transparent; border: 0; cursor: pointer; color: inherit;
+  }
+  .tab-group-pill:hover {
+    background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+    border-radius: 4px;
+  }
+  .tab-group-pill:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+  .tab-group-badge {
+    width: 22px; height: 22px; border-radius: 5px;
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 9px; font-weight: 600; overflow: hidden;
+    color: var(--vac-group-color);
+    background: color-mix(in srgb, var(--vac-group-color) 18%, transparent);
+    border: 1px solid color-mix(in srgb, var(--vac-group-color) 55%, transparent);
+  }
+  .tab-group.collapsed .tab-group-badge { opacity: 0.78; }
+  .tab-group .tab.active {
+    box-shadow: inset 0 2px 0 var(--vscode-tab-activeBorderTop, var(--vscode-focusBorder)),
+      inset 0 0 0 1px var(--vac-group-color);
+  }
+  /* [CUSTOM- 2026-12-03 拖动反馈：页签不再跟着鼠标飘（由 JS 关掉原生 drag image），
+     改为源页签淡化 + 落点指示；跨组时给整个目标组段一层组色底纹。 */
+  .tab-drag-ghost {
+    position: fixed; left: -1000px; top: -1000px; width: 1px; height: 1px;
+    opacity: 0; pointer-events: none;
+  }
+  .tab-group.drop-target {
+    background: color-mix(in srgb, var(--vac-group-color) 16%, transparent);
+    box-shadow: inset 0 0 0 1px var(--vac-group-color);
+  }
+  .tab-group.drop-before { box-shadow: inset 2px 0 0 var(--vscode-focusBorder); }
+  .tab-group.drop-after { box-shadow: inset -2px 0 0 var(--vscode-focusBorder); }
+  .tab-group.dragging { opacity: 0.45; }
   .tab-new {
     flex: 0 0 auto; margin-left: 4px; padding: 2px 8px; cursor: pointer;
     background: transparent; color: var(--vscode-foreground);
@@ -329,6 +382,16 @@ export function styles(): string {
   }
   .tab-settings:hover { background: var(--vscode-list-hoverBackground); border-color: var(--vscode-panel-border); }
   .tab-settings .btn-icon { display: inline-flex; }
+  /* [CUSTOM- 2026-12-02 用户要求：右侧默认 Agent 按钮与地址栏目录色块同一套观感
+     （有底色、圆角、品牌图标 + 下拉三角）。只显示图标与三角，不显示 agent 工具名。 */
+  .tab-settings.tab-agent { gap: 3px; padding: 2px 8px; border-radius: 5px; background: var(--vscode-input-background); }
+  .tab-settings.tab-agent:hover {
+    background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+  }
+  .tab-settings.tab-agent.on { box-shadow: inset 0 0 0 1px var(--vscode-focusBorder); }
+  .tab-agent .btn-icon svg { display: block; width: 13px; height: 13px; }
+  .tab-agent-caret { display: inline-flex; align-items: center; opacity: 0.8; }
+  .tab-agent-caret svg { display: block; width: 10px; height: 10px; }
   #defaultAgentBtn[hidden] { display: none; }
 
   /* --- Session header / usage ------------------------------------------ */
@@ -3137,6 +3200,20 @@ export function styles(): string {
     color: var(--vscode-descriptionForeground); cursor: pointer;
   }
   .context-meter:hover { color: var(--vscode-foreground); }
+  /* [CUSTOM- 2026-12-03 用户报：圆环被点击时没有反馈，很难察觉它可以点。
+     三条反馈：按下缩放（:active）、面板开着时持续底色（aria-expanded，由 Tip 维护状态，
+     不用类名，避免被 composer 的周期性 className 重写抹掉）、点击时一圈脉冲（data-tap）。 */
+  .context-meter:active { transform: scale(0.9); }
+  .context-meter[aria-expanded="true"] {
+    color: var(--vscode-foreground);
+    background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+    border-radius: 50%;
+  }
+  .context-meter[data-tap] { animation: context-meter-tap 260ms ease-out; }
+  @keyframes context-meter-tap {
+    0% { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
+    100% { outline: 2px solid transparent; outline-offset: 4px; }
+  }
   .context-meter svg { display: block; }
   .gauge-track { fill: none; stroke: var(--vscode-panel-border); stroke-width: 2.5; }
   .gauge-fill {
@@ -3305,6 +3382,9 @@ export function styles(): string {
        大图上是**唯一**的「Copy image」入口，压在浮层下面就会表现成"右键没反应"。 */
     position: fixed; z-index: 100;
     min-width: 150px; padding: 3px 0;
+    /* [CUSTOM- 2026-12-03 页签分组把菜单变长（新建/各分组/各颜色）：给出视口内的
+       最大高度并允许滚动，不让底部命令被挤出屏幕。 */
+    max-height: calc(100vh - 8px); overflow-y: auto;
     background: var(--vscode-menu-background, var(--vscode-dropdown-background));
     color: var(--vscode-menu-foreground, var(--vscode-dropdown-foreground));
     border: 1px solid var(--vscode-menu-border, var(--vscode-dropdown-border));
@@ -3312,8 +3392,7 @@ export function styles(): string {
     box-shadow: 0 3px 12px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.35));
   }
   .ctx-item {
-    display: block; width: 100%; text-align: left;
-    padding: 3px 12px; cursor: pointer;
+    display: block; width: 100%; text-align: left; padding: 3px 12px; cursor: pointer;
     background: transparent; border: none; color: inherit;
     font-family: inherit; font-size: inherit;
   }
@@ -3323,6 +3402,29 @@ export function styles(): string {
   }
   /* 禁用态是有意义的："Copy" 在没有选区时禁用，而不是点了什么都不发生。 */
   .ctx-item:disabled { opacity: 0.5; cursor: default; }
+  /* [CUSTOM- 2026-12-03 分组菜单：分隔线、二级菜单、颜色块。 */
+  .ctx-sep {
+    height: 1px; margin: 4px 6px;
+    background: var(--vscode-menu-separatorBackground, var(--vscode-panel-border));
+  }
+  .ctx-item.has-sub { display: flex; align-items: center; gap: 8px; }
+  .ctx-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ctx-sub-caret { flex: 0 0 auto; opacity: 0.7; font-size: 0.8em; }
+  .ctx-swatch {
+    display: inline-block; vertical-align: -2px; margin-right: 6px;
+    width: 12px; height: 12px; border-radius: 3px;
+    border: 1px solid var(--vscode-panel-border);
+  }
+  .ctx-submenu {
+    position: fixed; z-index: 101;
+    min-width: 160px; padding: 3px 0;
+    max-height: calc(100vh - 8px); overflow-y: auto;
+    background: var(--vscode-menu-background, var(--vscode-dropdown-background));
+    color: var(--vscode-menu-foreground, var(--vscode-dropdown-foreground));
+    border: 1px solid var(--vscode-menu-border, var(--vscode-dropdown-border));
+    border-radius: 4px;
+    box-shadow: 0 3px 12px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.35));
+  }
 
   /* [CUSTOM- 通用浮层（确认 / 输入）：非模态，没有背景遮罩。
      z-index 95 高于设置面板（80 / 子面板 85）与图片放大（90），低于任何未来的系统级提示。
@@ -3346,6 +3448,13 @@ export function styles(): string {
     overflow-wrap: anywhere;
   }
   .popover-input-wrap { margin-top: 8px; }
+  /* [CUSTOM- 2026-12-03 可选勾选项（删除分组时是否同时关闭会话）。 */
+  .popover-check {
+    margin-top: 8px; display: flex; align-items: center; gap: 6px;
+    font-size: 0.9em; color: var(--vscode-descriptionForeground);
+  }
+  .popover-check[hidden] { display: none; }
+  .popover-check-input { margin: 0; }
   .popover-input {
     width: 100%; box-sizing: border-box;
     padding: 4px 6px; border-radius: 3px; font-family: inherit; font-size: inherit;

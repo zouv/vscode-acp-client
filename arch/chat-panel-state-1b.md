@@ -9,7 +9,14 @@
 
 **结构**：`body.ts` 的 `#settingsOverlay > #settingsPanel`（遮罩 + 居中面板），左侧 `#settingsNav`
 （role=tablist）右侧 `#settingsBody`；`settingsPanel.ts` 只渲染，宿主是唯一写者。
-Tab 栏：`.tab-actions`（`margin-left: auto`）是右侧固定动作区，包含 `#defaultAgentBtn`（默认 Agent 图标 + 下拉）与 `#settingsBtn`；`#newTab` 紧跟在最后一个 tab 右侧（`.tabs` 先按内容宽，tab 多到放不下才自己横向滚动）。默认 Agent 下拉用 `position: fixed` 由 `tabs.ts` 按按钮 rect 定位——`.tab-strip` 的 `overflow: hidden` 会裁掉 absolute 菜单。
+Tab 栏：`.tab-actions`（`margin-left: auto`）是右侧固定动作区，包含 `#defaultAgentBtn`（默认 Agent：品牌图标 + 下拉三角、不显示工具名，**2026-12-02 起与地址栏目录色块同一套 `.tab-agent` 观感**，菜单打开时加 `.on` 描边）与 `#settingsBtn`；`#newTab` 紧跟在最后一个 tab 右侧（`.tabs` 先按内容宽，tab 多到放不下才自己横向滚动）。默认 Agent 下拉用 `position: fixed` 由 `tabs.ts` 按按钮 rect 定位——`.tab-strip` 的 `overflow: hidden` 会裁掉 absolute 菜单。
+
+**页签分组（群组模式，2026-12-03）**：`tabs.ts` 的 `tabGroups = { groups, assignments, collapsed }` 与 `tabOrder` 同存 `UiPrefs.tabGroups`（工作区级）。渲染时 `groupPartition` 先分出未分组（草稿永远在这里），再按 `groups` 数组顺序输出 `.tab-group` 段：段内是 `button.tab-group-pill`（22px 圆角方形组徽标，30px 槽位）+ 成员 `.tab`；组色只存 token id（`blue`/`purple`/…），CSS 变量 `--vac-group-color` 指向 `--vscode-charts-*`，浅色/深色主题自动适配。组段**可收缩**（`flex: 0 1 auto; min-width: 0`）——写成不可收缩会让整条栏在明明有空位时被判成溢出、把页签压扁。无分组时保持原来的扁平结构（不额外包容器）。空组仍渲染组图标，作为改名/换色/删除的唯一入口。收起状态由 `collapsed` 独立保存；收起活动组时 `ensureFocusVisible` 先向左侧找最近可见页签、再向右侧找，不自动展开其它组。拖动：
+- 页签可跨组移动（`dropTabIntoGroup`）：落到目标分组段内即更新归属 + 目标组内位置；落到分组外的空白处回到未分组；落到收起组时追加到末尾并展开该组。一次 `setUiPref` 同时写 `tabOrder` 与 `tabGroups`。
+- 组图标可拖动排序（`dropGroupOn`，只重排 `groups` 数组）。
+- 拖动时不显示跟随鼠标的原生拖影（`suppressDragImage` 用 1×1 透明元素），源页签/组图标淡化，落点用插入线或整段高亮表达。
+
+恢复提问期间 `setGroupsSuspended(true)` 只渲染未分组页签（不显示分组图标）；选 Restore 时解除、选 New session 时 `discardGroups` 清空并持久化。右键菜单见 `contextMenu.ts` 的 `groupItemsFor`（Group 一级菜单）/ `groupPillItems`（Color 二级菜单、删除时可勾选关闭会话）。
 
 | 关注点 | 规则 |
 |---|---|

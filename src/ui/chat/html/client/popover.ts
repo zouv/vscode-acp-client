@@ -18,6 +18,9 @@ export const popoverClient = `
   var root = null;
   var titleEl = null;
   var messageEl = null;
+  var checkWrap = null;
+  var checkInput = null;
+  var checkLabel = null;
   var inputWrap = null;
   var inputEl = null;
   var actionsEl = null;
@@ -50,9 +53,10 @@ export const popoverClient = `
       value = inputEl && inputEl.value !== undefined && inputEl.value !== null
         ? String(inputEl.value) : '';
     }
+    var checked = !!(checkInput && checkInput.checked);
     close();
     if (!cb) { return; }
-    if (wasPrompt) { cb(value); } else { cb(); }
+    if (wasPrompt) { cb(value); } else { cb(checked); }
   }
 
   /** 锚点下方优先；越界翻到上方；左右/上下都夹在视口内。 */
@@ -94,6 +98,13 @@ export const popoverClient = `
     titleEl.hidden = !opts.title;
     titleEl.textContent = opts.title || '';
     messageEl.textContent = opts.message || '';
+    if (checkWrap) {
+      checkWrap.hidden = !opts.checkboxLabel;
+      if (opts.checkboxLabel) {
+        if (checkLabel) { checkLabel.textContent = opts.checkboxLabel; }
+        if (checkInput) { checkInput.checked = opts.checkboxChecked === true; }
+      }
+    }
     inputWrap.hidden = true;
     NS.dom.clear(actionsEl);
     if (!opts.singleAction) {
@@ -110,6 +121,7 @@ export const popoverClient = `
     titleEl.hidden = !opts.title;
     titleEl.textContent = opts.title || '';
     messageEl.textContent = opts.message || '';
+    if (checkWrap) { checkWrap.hidden = true; }
     inputWrap.hidden = false;
     inputEl.value = opts.value === undefined || opts.value === null ? '' : String(opts.value);
     inputEl.placeholder = opts.placeholder || '';
@@ -156,6 +168,9 @@ export const popoverClient = `
     if (!root) { return; }
     titleEl = root.querySelector('.popover-title');
     messageEl = root.querySelector('.popover-message');
+    checkWrap = root.querySelector('.popover-check');
+    checkInput = root.querySelector('.popover-check-input');
+    checkLabel = root.querySelector('.popover-check-label');
     inputWrap = root.querySelector('.popover-input-wrap');
     inputEl = root.querySelector('.popover-input');
     actionsEl = root.querySelector('.popover-actions');

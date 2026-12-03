@@ -141,18 +141,60 @@ export const domClient = `
     return minutes + 'm ' + Math.round(seconds - minutes * 60) + 's';
   }
 
+  /** Word separators are transparent to a search token: 'deskbox' finds 'desk-box'. */
+  function compactText(text) {
+    return String(text || '').toLowerCase().replace(/[\\s_.-]+/g, '');
+  }
+
+  /** Token characters appear inside 'text' in order, but not necessarily adjacent. */
+  function isSubsequence(token, text) {
+    if (!token || token.length > text.length) { return false; }
+    var at = 0;
+    for (var i = 0; i < text.length && at < token.length; i++) {
+      if (text.charAt(i) === token.charAt(at)) { at++; }
+    }
+    return at === token.length;
+  }
+
   /**
    * Case-insensitive, whitespace-separated AND match over a list of values.
    * Shared by the two list filters so "search" means the same thing in both.
+   *
+   * [CUSTOM- 2026-12-02] Two lenient fallbacks after a plain substring:
+   * · separators are ignored on both sides — 'deskbox' finds 'desk-box';
+   * · the token's characters may appear in order with gaps — 'deehar' finds
+   *   'Deepseek-harness'. The subsequence pass only runs for tokens of 3+ chars;
+   *   one- and two-character fragments would otherwise match almost any value.
+   * Prefix/short queries keep the exact fast path.
    */
   function textMatches(query, values) {
-    var tokens = String(query || '').toLowerCase().split(' ');
-    var hay = '';
+    var tokens = String(query || '').toLowerCase().split(/\\s+/);
+    var hay = [];
+    var compact = [];
     for (var i = 0; i < values.length; i++) {
-      if (values[i]) { hay += String(values[i]).toLowerCase() + '\\n'; }
+      if (!values[i]) { continue; }
+      hay.push(String(values[i]).toLowerCase());
+      compact.push(compactText(values[i]));
     }
     for (var t = 0; t < tokens.length; t++) {
-      if (tokens[t] && hay.indexOf(tokens[t]) < 0) { return false; }
+      var token = tokens[t];
+      if (!token) { continue; }
+      var found = false;
+      for (var h = 0; h < hay.length && !found; h++) {
+        if (hay[h].indexOf(token) >= 0) { found = true; }
+      }
+      var compactToken = compactText(token);
+      if (!found && compactToken) {
+        for (var c = 0; c < compact.length && !found; c++) {
+          if (compact[c].indexOf(compactToken) >= 0) { found = true; }
+        }
+      }
+      if (!found && compactToken.length >= 3) {
+        for (var s = 0; s < compact.length && !found; s++) {
+          if (isSubsequence(compactToken, compact[s])) { found = true; }
+        }
+      }
+      if (!found) { return false; }
     }
     return true;
   }

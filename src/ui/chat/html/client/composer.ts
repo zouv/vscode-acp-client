@@ -242,10 +242,11 @@ export const composerClient = `
         toggleAdditionalDirectory(path);
       });
     }
-    // [CUSTOM- '/' 命令入口：效果同「在输入框输入 /」——把 '/' 写进输入框并弹出命令列表。
+    // [CUSTOM- '/' 命令入口：打开命令列表，再次点击同一颗按钮收起（2026-12-02）。
     if (slashBtn) {
       slashBtn.addEventListener('click', function (event) {
         event.stopPropagation();
+        if (slashPopup && !slashPopup.hidden) { hideSlash(); return; }
         openSlash();
       });
     }
@@ -874,10 +875,11 @@ export const composerClient = `
   }
 
   function bindSlashItem(item, index) {
-    item.addEventListener('mouseenter', function () {
-      state.slashIndex = index;
-      renderSlash();
-    });
+    // [CUSTOM- 2026-12-02 悬停只改 active 类，**不重建列表**。此前 mouseenter 调
+    // renderSlash() 会把刚悬停的按钮摘掉再换一个新的：鼠标在同一个位置按下时，点击的
+    // mousedown / mouseup 落在两个不同节点上，click 不会派发到条目上 ——
+    // 用户看到的就是"点了没反应"。
+    item.addEventListener('mouseenter', function () { setSlashIndex(index); });
     item.addEventListener('click', function (event) {
       event.preventDefault();
       state.slashIndex = index;
@@ -885,11 +887,20 @@ export const composerClient = `
     });
   }
 
+  /** Mark one row active in place (no DOM rebuild: the row must survive a click). */
+  function setSlashIndex(index) {
+    state.slashIndex = index;
+    var items = slashPopup && slashPopup.querySelectorAll
+      ? slashPopup.querySelectorAll('.slash-item') : [];
+    for (var i = 0; i < items.length; i++) {
+      items[i].className = 'slash-item' + (i === index ? ' active' : '');
+    }
+  }
+
   function moveSlash(delta) {
     var count = state.slashMatches.length;
     if (count === 0) { return; }
-    state.slashIndex = (state.slashIndex + delta + count) % count;
-    renderSlash();
+    setSlashIndex((state.slashIndex + delta + count) % count);
   }
 
   function acceptSlash() {

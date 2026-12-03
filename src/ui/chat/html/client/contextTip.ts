@@ -16,6 +16,11 @@ export const contextTipClient = `
   var usage = null;
   var running = false;
   var open = false;
+  /** [CUSTOM- 2026-12-03] Clicked open (stays after the pointer leaves) vs hover preview. */
+  var pinned = false;
+  var hoverTimer = null;
+  /** [CUSTOM- 2026-12-03] Brief visual pulse after a click (the ring had no click feedback). */
+  var tapTimer = null;
   var signature = null;
   var tickTimer = null;
   var SVG_NS = 'http://www.w3.org/2000/svg';
@@ -553,8 +558,10 @@ export const contextTipClient = `
     panel.style.bottom = bottom + 'px';
   }
 
-  function openPanel() {
+  function openPanel(pin) {
     if (!panel || !usage || !usage.size) { return; }
+    // [CUSTOM- 2026-12-03] 'pin' only ever rises: clicking a hover preview pins it.
+    if (pin) { pinned = true; }
     open = true;
     panel.hidden = false;
     if (meter) { meter.setAttribute('aria-expanded', 'true'); }
@@ -567,13 +574,51 @@ export const contextTipClient = `
   function close() {
     if (!open && panel && panel.hidden) { return; }
     open = false;
+    pinned = false;
+    cancelHoverClose();
     if (panel) { panel.hidden = true; }
     if (meter) { meter.setAttribute('aria-expanded', 'false'); }
     stopTick();
   }
 
-  function toggle() {
-    if (open) { close(); } else { openPanel(); }
+  /** [CUSTOM- 2026-12-03] Hover shows a transient preview; click pins it.
+   *  The leave delay lets the pointer cross the 6px gap into the panel. */
+  function cancelHoverClose() {
+    if (hoverTimer !== null && window.clearTimeout) { window.clearTimeout(hoverTimer); }
+    hoverTimer = null;
+  }
+
+  function scheduleHoverClose() {
+    if (!open || pinned) { return; }
+    cancelHoverClose();
+    if (!window.setTimeout) { return; }
+    hoverTimer = window.setTimeout(function () {
+      hoverTimer = null;
+      if (!pinned) { close(); }
+    }, 160);
+  }
+
+  /** [CUSTOM- 2026-12-03] A visible pulse on the ring itself; attribute-based so the
+   *  composer's periodic className rewrite cannot wipe it mid-animation. */
+  function flashTap() {
+    if (!meter || !meter.setAttribute || !meter.removeAttribute) { return; }
+    meter.setAttribute('data-tap', '');
+    if (tapTimer !== null && window.clearTimeout) { window.clearTimeout(tapTimer); }
+    if (!window.setTimeout) { return; }
+    tapTimer = window.setTimeout(function () {
+      tapTimer = null;
+      if (meter && meter.removeAttribute) { meter.removeAttribute('data-tap'); }
+    }, 260);
+  }
+
+  /** Click behavior: open pinned → pin a hover preview → close. */
+  function onMeterClick(event) {
+    if (event && event.preventDefault) { event.preventDefault(); }
+    flashTap();
+    cancelHoverClose();
+    if (!open) { openPanel(true); return; }
+    if (!pinned) { pinned = true; return; }
+    close();
   }
 
   /** 宿主推来的用量（composer.renderContext 转交）。null / 无窗口 ⇒ 收起并清空。 */
@@ -606,12 +651,18 @@ export const contextTipClient = `
     meter = NS.dom.qs('contextMeter');
     panel = NS.dom.qs('contextTip');
     if (meter) {
-      meter.addEventListener('click', function (event) {
-        if (event && event.preventDefault) { event.preventDefault(); }
-        toggle();
+      // [CUSTOM- 2026-12-03 用户要求：恢复点击（点击钉住 / 再点关闭），并补点击反馈。
+      meter.addEventListener('click', function (event) { onMeterClick(event); });
+      meter.addEventListener('mouseenter', function () {
+        cancelHoverClose();
+        if (!open) { openPanel(false); }
       });
+      meter.addEventListener('mouseleave', scheduleHoverClose);
     }
     if (panel) {
+      // The panel sits 6px above the ring: entering it must keep the preview alive.
+      panel.addEventListener('mouseenter', cancelHoverClose);
+      panel.addEventListener('mouseleave', scheduleHoverClose);
       panel.addEventListener('click', function (event) {
         var target = event && event.target;
         var action = target && target.closest ? target.closest('[data-context-tip]') : null;

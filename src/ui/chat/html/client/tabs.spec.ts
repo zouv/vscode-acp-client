@@ -153,6 +153,8 @@ describe('chat tabs: default agent picker', () => {
     });
     expect(elements.defaultAgentBtn.hidden).toBe(false);
     expect(elements.defaultAgentBtn.title).toContain('Codex CLI');
+    // [CUSTOM- 2026-12-02] 按钮只显示品牌图标 + 三角，不显示 agent 工具名。
+    expect(elements.defaultAgentBtn.children.some(child => child.className === 'tab-agent-name')).toBe(false);
 
     elements.defaultAgentBtn.fire('click', { stopPropagation: () => {} });
     expect(elements.defaultAgentMenu.className).toContain('open');
@@ -959,5 +961,15 @@ describe('chat tabs: agent identity', () => {
     expect(badge.title).toContain('fixed for this session');
     badge.fire('click', { stopPropagation() {} });
     expect(client.elements.draftAgentMenu.className).not.toContain('open');
+  });
+
+  // [CUSTOM- 2026-12-02] 'New Session in This Folder' 继承源会话的 agent：
+  // 会话 tab 必须把 agent 名带在 DOM 上，右键菜单运行时代码才读得到。
+  it('a session tab carries its agent for "New Session in This Folder"', () => {
+    const { tabs, elements } = withIcons(createClient());
+    tabs.setSessions([summary('s1', 'Codex CLI', 'codex'), summary('s2', 'Claude Code', 'claude')]);
+
+    expect(tabNode(elements, 'data-session-id', 's1')!.getAttribute('data-agent')).toBe('Codex CLI');
+    expect(tabNode(elements, 'data-session-id', 's2')!.getAttribute('data-agent')).toBe('Claude Code');
   });
 });

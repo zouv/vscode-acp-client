@@ -210,6 +210,24 @@ export interface RecoverableSession {
 
 /** [CUSTOM- 重开面板时的策略：每次问 / 直接恢复 / 不问也不恢复。 */
 export type RestoreChoice = 'ask' | 'always' | 'never';
+
+/** [CUSTOM- 2026-12-03] One user-created tab group. `color` is a theme token id
+ * (`blue` / `purple` / …), never a raw hex: the strip must follow light/dark themes. */
+export interface TabGroupDef {
+  id: string;
+  name: string;
+  color: string;
+}
+
+/** [CUSTOM- 2026-12-03] Grouped tab strip state, persisted with the other per-workspace
+ * UI prefs (same record as `tabOrder`). Assignments are keyed by stable session id and
+ * kept for closed sessions so reopening a historical session restores its group. */
+export interface TabGroupsPref {
+  groups: TabGroupDef[];
+  assignments: Record<string, string>;
+  collapsed: string[];
+}
+
 /** Webview UI prefs that must survive webview disposal (window reload / editor-panel
  * recreation). Persisted in the extension host's `globalState`. */
 export interface UiPrefs {
@@ -219,6 +237,9 @@ export interface UiPrefs {
   // globalState 记录：顺序是工作区级的事（主双面、两个窗口看到的是同一条），
   // 而 **不是**会话作用域的（`setUiPref` 因此仍在 verifySession 守卫之前处理）。Side 不使用这张表。
   tabOrder?: string[];
+  // [CUSTOM- 2026-12-03] 页签分组（群组模式）：组定义 + 会话归属 + 收起状态。
+  // 与 tabOrder 同一条工作区级记录；Side 面板不使用。
+  tabGroups?: TabGroupsPref;
   // [CUSTOM- 记录区「Times」（每条记录的时刻）开关。**不是**一个布尔：
   // · timesBySession 记用户**在那个会话里**最后一次拨动的值；
   // · timesDefault 是用户最后一次在**同一 Main/Side 作用域**拨动的值 —— 没有记录的会话与草稿页用它。
@@ -440,7 +461,7 @@ export type ExtToChat =
   // [CUSTOM- 大纲钉住/宽度偏好，随 boot 一起带回（跨窗口重载存活）。
   // [CUSTOM- 外加 tab 栏的手工顺序（同一条记录）。
   // [CUSTOM- 外加 Times 的按会话记录 + 默认值（同一条记录）。
-  | { type: 'uiPrefs'; outlineMode: 'popup' | 'sidebar'; outlineWidth: number; tabOrder?: string[]; timesBySession?: Record<string, boolean>; timesDefault?: boolean; tailBySession?: Record<string, boolean>; tailDefault?: boolean; outlineOpenBySession?: Record<string, boolean>; outlineOpenDefault?: boolean; outlineTab?: 'messages' | 'cards'; autoExpandBySession?: Record<string, boolean>; autoExpandDefault?: boolean; autoExpandKinds?: string[]; autoExpandToolHeight?: number; autoExpandThoughtHeight?: number; flatTools?: boolean; findAllCards?: boolean; composerMaxWidth?: number; inputMaxHeight?: number; sendKey?: 'enter' | 'ctrlEnter'; defaultModelByAgent?: Record<string, string>; defaultEffortByAgent?: Record<string, string>; recentDirectoryLimit?: number; historyDisplayLimit?: number; historyWidth?: number; markdownStyle?: 'editor' | 'github' | 'obsidian' | 'typora' | 'atom' | 'minimal' | 'things'; shortcuts?: ShortcutMap }
+  | { type: 'uiPrefs'; outlineMode: 'popup' | 'sidebar'; outlineWidth: number; tabOrder?: string[]; tabGroups?: TabGroupsPref; timesBySession?: Record<string, boolean>; timesDefault?: boolean; tailBySession?: Record<string, boolean>; tailDefault?: boolean; outlineOpenBySession?: Record<string, boolean>; outlineOpenDefault?: boolean; outlineTab?: 'messages' | 'cards'; autoExpandBySession?: Record<string, boolean>; autoExpandDefault?: boolean; autoExpandKinds?: string[]; autoExpandToolHeight?: number; autoExpandThoughtHeight?: number; flatTools?: boolean; findAllCards?: boolean; composerMaxWidth?: number; inputMaxHeight?: number; sendKey?: 'enter' | 'ctrlEnter'; defaultModelByAgent?: Record<string, string>; defaultEffortByAgent?: Record<string, string>; recentDirectoryLimit?: number; historyDisplayLimit?: number; historyWidth?: number; markdownStyle?: 'editor' | 'github' | 'obsidian' | 'typora' | 'atom' | 'minimal' | 'things'; shortcuts?: ShortcutMap }
   // [CUSTOM- 设置面板的数据（回复 getSettings，也在每次 setSetting 之后重发）。宿主是唯一写者。
   | { type: 'settings'; items: SettingItem[] }
   // [CUSTOM- 自定义模型变了（设置面板保存 / VS Code 设置里改）：输入卡的模型菜单要立刻换
@@ -523,7 +544,9 @@ export type ExtToChat =
   | { type: 'restorePref'; value: RestoreChoice }
   // [CUSTOM- 恢复快照已被丢弃（某个面点了 New session）：所有面的恢复卡片都要退场。
   | { type: 'sessionsDismissed' }
-  | { type: 'restoreFinished'; sessionId: string; ok: boolean }
+  // [CUSTOM- 2026-12-02 'snapshot' = "Restore N sessions" 的整批恢复结局
+  // （客户端据此把状态卡从"正在恢复"放下来）；不带它的是单条懒恢复的回执。
+  | { type: 'restoreFinished'; sessionId: string; ok: boolean; snapshot?: boolean }
   | { type: 'error'; sessionId?: string; message: string };
 
 /** Snapshot variant carrying wire entries. */
@@ -543,7 +566,7 @@ export type ChatToExt =
   // （与 tabOrder 同一形态 —— 顺序与开关都是"一整张表"，逐条 delta 反而要宿主维护版本）。
   // [CUSTOM- 快捷键**不走这里**：只能经设置面板的 `panel.shortcut.<action>` 写入，
   // 由宿主做非法值与重复键校验；setUiPref 不得覆盖 shortcuts。
-  | { type: 'setUiPref'; outlineMode?: 'popup' | 'sidebar'; outlineWidth?: number; tabOrder?: string[]; timesBySession?: Record<string, boolean>; timesDefault?: boolean; tailBySession?: Record<string, boolean>; tailDefault?: boolean; outlineOpenBySession?: Record<string, boolean>; outlineOpenDefault?: boolean; outlineTab?: 'messages' | 'cards'; autoExpandBySession?: Record<string, boolean>; autoExpandDefault?: boolean; autoExpandKinds?: string[]; autoExpandToolHeight?: number; autoExpandThoughtHeight?: number; flatTools?: boolean; findAllCards?: boolean; composerMaxWidth?: number; inputMaxHeight?: number; sendKey?: 'enter' | 'ctrlEnter'; defaultModelByAgent?: Record<string, string>; defaultEffortByAgent?: Record<string, string>; recentDirectoryLimit?: number; markdownStyle?: 'editor' | 'github' | 'obsidian' | 'typora' | 'atom' | 'minimal' | 'things' }
+  | { type: 'setUiPref'; outlineMode?: 'popup' | 'sidebar'; outlineWidth?: number; tabOrder?: string[]; tabGroups?: TabGroupsPref; timesBySession?: Record<string, boolean>; timesDefault?: boolean; tailBySession?: Record<string, boolean>; tailDefault?: boolean; outlineOpenBySession?: Record<string, boolean>; outlineOpenDefault?: boolean; outlineTab?: 'messages' | 'cards'; autoExpandBySession?: Record<string, boolean>; autoExpandDefault?: boolean; autoExpandKinds?: string[]; autoExpandToolHeight?: number; autoExpandThoughtHeight?: number; flatTools?: boolean; findAllCards?: boolean; composerMaxWidth?: number; inputMaxHeight?: number; sendKey?: 'enter' | 'ctrlEnter'; defaultModelByAgent?: Record<string, string>; defaultEffortByAgent?: Record<string, string>; recentDirectoryLimit?: number; markdownStyle?: 'editor' | 'github' | 'obsidian' | 'typora' | 'atom' | 'minimal' | 'things' }
   // [CUSTOM- 设置面板：宿主是唯一写者（配置项写 VS Code 设置，面板项写 UiPrefs）。
   | { type: 'getSettings' }
   | { type: 'setSetting'; key: string; value: unknown }

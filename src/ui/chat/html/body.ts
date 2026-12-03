@@ -376,6 +376,11 @@ export function body(surface: SurfaceKey = 'view', mermaidSrc = ''): string {
   <div id="popover" class="popover" hidden role="dialog" aria-label="Confirm">
     <div class="popover-title" hidden></div>
     <div class="popover-message"></div>
+    <!-- [CUSTOM- 2026-12-03 可选勾选项（删除分组时是否同时关闭会话）；默认 hidden。 -->
+    <div class="popover-check" hidden>
+      <input class="popover-check-input" type="checkbox">
+      <label class="popover-check-label"></label>
+    </div>
     <div class="popover-input-wrap" hidden>
       <input class="popover-input" type="text">
     </div>

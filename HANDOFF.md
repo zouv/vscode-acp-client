@@ -6,12 +6,28 @@
 
 ## 状态快照
 
-- **最近更新**：2026-11-29
-- **整体状态**：**v1.20.0 已发布**（GitHub Release 附 `vscode-acp-client-1.20.0.vsix`）：按提供商分组（`vac.modelProviders`，Claude + Codex，一份配置可双端点）、草稿页切换 Agent、模型菜单分段与 "(供应商) 模型名"、表单预览对齐 Claude Code，以及一批提供商相关修复。**真实 agent 联调与真机验收未做**（见「当前任务」）。
+- **最近更新**：2026-12-03
+- **整体状态**：**v1.20.0 已发布**（GitHub Release 附 `vscode-acp-client-1.20.0.vsix`）；其后有一批未提交的面板改进（列表搜索模糊匹配、New Session in This Folder 继承 agent、默认 Agent 按钮样式、上下文圆环交互、会话页签分组），**待真机验收**（见「当前任务」）。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-11-29）：`npm run lint` / `npm run typecheck` ✅；`npm run test:unit` **477 / 51 文件** ✅；`npm test`（真实宿主）**867 passing / 0 failing** ✅；`node scripts/check-webview-client.mjs` ✅；`sh check-docs.sh` ✅。
+- **最后验证状态**（2026-12-03，本轮改动）：`npm run lint` / `npm run typecheck` ✅；`npm run test:unit` **484 / 52 文件** ✅；`npm test`（真实宿主）**878 passing / 0 failing** ✅；`node scripts/check-webview-client.mjs` ✅；`sh check-docs.sh` ✅。
 
 ## 当前任务（In Progress）
+
+- **会话页签分组（群组模式，2026-12-03）——实现与自动验证完成，待真机验收**：
+  - 已实现：未分组页签在前、分组段（组徽标 + 成员）随后；点击组图标收起/展开；收起活动组后焦点回退；右键页签的 **Group** 一级菜单（新建/移动/移出在二级）；右键组图标改名 / **Color** 二级菜单（带颜色块）/ 删除（可勾选同时关闭会话，默认不勾）；组图标拖动排序；页签跨组拖动或拖出为未分组；恢复提问期间隐藏分组图标（Restore 恢复 / New session 丢弃）；组定义、归属与收起状态存 `UiPrefs.tabGroups`。
+  - 同时：页签拖动不再有跟随鼠标的浮影（源页签淡化 + 插入线 / 目标组高亮）；右键菜单加分隔线；Markdown 链接右键可 **Copy link address**。
+  - 真机验收点：① 分组段底色/底线/徽标（浅色 + 深色）；② 收起/展开与焦点回退；③ Group 二级菜单新建/移动/移出；④ 组图标 Color 二级菜单颜色块与生效；⑤ Delete Group 勾选关闭会话；⑥ 拖动页签跨组/拖出/组内排序；⑦ 拖动组图标排序；⑧ 恢复卡片出现时无分组图标，Restore 后恢复、New session 后丢弃；⑨ 拖动时无跟随鼠标的浮影；⑩ 菜单分隔线与链接 Copy。
+  - 设计参考：`D:/Git/zgame/zgame_ai_coding/ai-gather/ux-ui-design-standards/docs/modules/06-grouped-tab-strip/README.md`（只取群组模式）。
+- **上下文圆环点击恢复 + 点击反馈（2026-12-03）**：悬停预览保留；点击钉住/再点关闭；点击时圆环脉冲反馈，面板打开期间保留底色。待真机确认观感。
+
+- **面板五项改进的真机验收（实现与自动验证已完成，待人工确认）**：
+  1. 目录地址栏 / 会话历史抽屉搜索：输入 `deskbox` 应命中 `desk-box`，输入 `deehar` 应命中 `Deepseek-harness`（`_`、`.`、空格同理）；两处行为一致。
+  2. 会话页签右键 → `New Session in This Folder`：新草稿应继承源会话的目录**和 agent**；草稿页地址栏的 Agent 图标仍可切换。
+  3. 页签栏右侧默认 Agent 按钮：应有与地址栏目录栏相同的底色圆角色块，显示品牌图标 + 下拉三角（**不显示 Agent 工具名**）；打开菜单时描边高亮。
+  4. 输入框下方 `/` 按钮：弹出命令列表后**再点一次收起**；点击列表项应把 `/命令 ` 写进输入框（悬停高亮不再让点击失效）。
+  5. 输入框上下文圆环：**悬停即显示**信息面板、移出关闭；点击不再触发面板（点面板外 / Esc 仍可关闭）。
+  6. 新开面板点 "Restore 1 session"：恢复完成前中间应显示 **"Restoring 1 session…" + 转圈**，不再提前显示 "Claude Code is ready"；恢复完成后回到正常内容。
+  - 涉及文件：`html/client/dom.ts`、`tabs.ts`、`contextMenu.ts`、`boot.ts`、`composer.ts`、`contextTip.ts`、`html/styles.ts`、`tabs.spec.ts`、`dom.spec.ts`、`src/test/chat-client.test.ts`。
 
 - **v1.20.0 真机联调与验收（实现、自动验证与发布均已完成；以下只列待人工确认的点）**：
   - 0（回归）：Model providers 编辑 → Done 应立刻关掉子面板；草稿页模型菜单出现提供商分组（名称 + 协议标签 + 分隔线，行缩进）；配一个 `openai` 提供商给 Claude 用时显示"only available to Codex agents"。
@@ -44,9 +60,10 @@
 
 ## 下一步（Next Steps）
 
-1. `npm run dev:host` 先跑一遍 `npm test`（真实宿主），再按「当前任务」里提供商分组的 3 条联调；顺带验收 v1.19.3：流式输出时页签右键菜单 / 改名浮层保持打开；F2/F3/F4 开/关；搜索条打开时 F3 行为；空态 F4 无反应；标题栏两个按钮已消失。
-2. 按「当前任务」里 v1.19.x 四条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
-3. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
+1. `npm run dev:host` 验收本轮面板三项改进（搜索 `deskbox` 命中 `desk-box`；New Session in This Folder 继承 agent；默认 Agent 按钮新样式），同时跑一遍 `npm test`（真实宿主）。
+2. 按「当前任务」里提供商分组的 3 条联调；顺带验收 v1.19.3：流式输出时页签右键菜单 / 改名浮层保持打开；F2/F3/F4 开/关；搜索条打开时 F3 行为；空态 F4 无反应；标题栏两个按钮已消失。
+3. 按「当前任务」里 v1.19.x 四条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
+4. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
 
 ## 如何运行 / 测试（Quick Verify）
 

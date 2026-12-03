@@ -227,7 +227,7 @@ key 由宿主算好。
 | Esc | **分层**：菜单开着时只收菜单，再按一次才收抽屉。否则一次 Esc 会把整份列表连同浏览位置一起丢掉 |
 | 宿主回复 | `handleListHistory` 的三条路径（agent / 本地缓存 / 出错回退）合并成一个 `postHistory`——三处各自拼装正是"其中一处漏了 `dirKey`"的写法，而漏掉的表现是**那些行在过滤后凭空消失**。协议只做追加（请求侧 `cwd?`（[155] 地址栏目录）、回复侧 `dirKey?` / `directories?`），`directories` 里 `current: true` 的那条即默认目录，不需要另开字段 |
 
-| **文本搜索（2026-11-05）** | `#historySearch` 放在 `.outline-head` 与 `.outline-list` 之间（静态行，`render()` 只清 `.outline-head-info`，不会清它）。`visibleRows` 先目录过滤，再用 `NS.dom.textMatches(query,[title,sessionId,cwd,folderName(cwd)])` 做多词 AND；计数 `N of M`；空结果给 `Clear search`（`data-clear-search`）；Esc 分层：菜单 → 搜索词 → 抽屉；query 每次打开重置、不持久化。`#cwdMenu` 同形（`#cwdSearch` 过滤 workspace/recent 两组，`Browse…` 始终可达，搜索不触发 `refresh()`） |
+| **文本搜索（2026-11-05）** | `#historySearch` 放在 `.outline-head` 与 `.outline-list` 之间（静态行，`render()` 只清 `.outline-head-info`，不会清它）。`visibleRows` 先目录过滤，再用 `NS.dom.textMatches(query,[title,sessionId,cwd,folderName(cwd)])` 做多词 AND；计数 `N of M`；空结果给 `Clear search`（`data-clear-search`）；Esc 分层：菜单 → 搜索词 → 抽屉；query 每次打开重置、不持久化。`#cwdMenu` 同形（`#cwdSearch` 过滤 workspace/recent 两组，`Browse…` 始终可达，搜索不触发 `refresh()`）。**2026-12-02**：`textMatches` 加了两层模糊规则——① 「分隔符透明」：`-` `_` `.` 与空白在两边比较时都被去掉，搜索框里搜 `deskbox` 能命中 `desk-box`；② 「按序跳字」：分隔符去掉后 token 的字符可以带间隔按顺序出现，搜 `deehar` 能命中 `Deepseek-harness`（该层只对 ≥3 字符的 token 生效，避免一两个字母把所有行都搜出来）。两个抽屉共用同一份匹配，见 `dom.ts` 的 `compactText` / `isSubsequence` |
 | **下拉高度上限（2026-11-05）** | `#history` / `#cwdMenu` 不再固定在 `50vh`：`NS.dom.fitDrawer(drawer)` 在 `show()` 时按 `viewport - drawer.top - 8px` 写 inline `max-height`，即“下拉顶部到 Chat 面板底部的剩余高度”；窗口 resize 时对打开中的抽屉重算。列表仍只滚动 `.outline-list`。 |
 
 **已知边界（本轮不做）**：
@@ -257,6 +257,8 @@ key 由宿主算好。
 | 问不问 | 客户端：面板**空着**（无聚焦会话、无草稿）且设置不是 `never` 时才问。卡片的 `restore` 相位**压过 `ready`**（那张"Claude Code is ready"要让位）。设置项 `vac.restoreSessionsOnOpen`（ask/always/never，默认 ask），读写走 125 那套 `PanelPrefsIO` 注入缝 |
 | 谁让位 | 提问待决期间：①宿主 `handleConnectAgent` **跳过 createSession**（否则用户既拿到新空会话又被打扰）；②客户端 `connection === 'connected'` 那句 `startDraft()` 也跳过（草稿页会把提问顶掉）。按 `+`（draftIntent）例外 —— 那是用户明确要一张新草稿 |
 | 懒恢复 | 点【Restore】只做两件事：宿主把**上次聚焦的那条**现在就 `openExistingSession` 起来（面板立刻有内容），客户端把 N 条变成**本地 tab**（`tabs.ts` 的 `restoring`，形态同草稿：有 id/agent/cwd/title 但宿主里还不存在）。**其余点开才加载**（`openHistorySession … keepOthers: true`）。实测：8 个大会话若逐个 eager load，replay 是秒级到十几秒 × 8 ⇒ 这条路不能走 |
+| 恢复中的面板提示（2026-12-02） | 用户点【Restore】后，`boot.restoreChoice` 立刻 `stateCard.setRestoring(true)`；宿主不管 eager 那条 load 成功还是失败，都回 `restoreFinished { sessionId, ok, snapshot: true }`，boot 收到后置回 false。期间 `phase()` 为 `restoring`（压过 `ready`），卡片显示 "Restoring N sessions…" + 转圈、按钮与自动连接开关退场；此前这段时间卡片会滑到 "X is ready"，看起来像已经恢复完成。 |
+
 | 顺序 | 待恢复的 tab 与真会话**放进同一张 `tabOrder` 排名**（`tabModels()` 先把两者合成一个列表再排）—— 否则恢复出来的会全挤到真会话后面。**拖拽排序同样包含它们**（2026-11-10）：待恢复 tab 可拖、也是落点边界，否则会出现「未 load 的几条拖不动、别的 tab 也插不进去」的死角 |
 | `keepOthers` | `handleOpenHistorySession` 的**替换语义（099）只属于历史选择器**（那是导航，不该越点越多）。恢复是"多开" ⇒ 新增 `keepOthers` 跳过"关掉当前聚焦会话"那一段；其余（preload times → `openExistingSession`）一字未改 |
 | 关掉一个未加载的 | 只丢本地那条 + `forgetRestorable`（宿主把它从快照里摘掉）—— 否则下次重载还会拿它问你，而用户的动作明确是"不要它"。会话**已经活了**时反之：`setSessions` 里让真 tab 顶替那条本地 tab |

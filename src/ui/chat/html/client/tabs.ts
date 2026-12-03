@@ -33,6 +33,20 @@ export const tabsClient = `
   // （uiPrefs 消息带回，见 applyPrefs）。**不在表里的会话按原顺序排在其后** —— 新会话永远
   // 不会因为"你没拖过它"而消失或跑到最前。
   var tabOrder = [];
+  // [CUSTOM- 2026-12-03 页签分组（群组模式）：组定义 + 会话归属 + 收起状态。
+  // 与 tabOrder 同一条工作区级 uiPrefs；草稿不参与（纯本地、没有稳定会话 id）。
+  // 组顺序 = groups 数组顺序（创建顺序）；页签栏先渲染未分组，再按组顺序渲染分组段。
+  var tabGroups = { groups: [], assignments: {}, collapsed: [] };
+  var groupSeq = 0;
+  // [CUSTOM- 受控色板：只存 token id，CSS 变量让浅色/深色主题各自适配；不接受任意 hex。
+  var GROUP_COLORS = [
+    { id: 'blue', label: 'Blue', css: 'var(--vscode-charts-blue)' },
+    { id: 'purple', label: 'Purple', css: 'var(--vscode-charts-purple)' },
+    { id: 'green', label: 'Green', css: 'var(--vscode-charts-green)' },
+    { id: 'orange', label: 'Orange', css: 'var(--vscode-charts-orange)' },
+    { id: 'red', label: 'Red', css: 'var(--vscode-charts-red)' },
+    { id: 'yellow', label: 'Yellow', css: 'var(--vscode-charts-yellow)' }
+  ];
   // [CUSTOM- 草稿（本地页）的顺序与锚点（2026-11-12）。它们没有会话 id，不能进 tabOrder；
   // 但用户要求草稿也能拖拽、并且"新建到某个会话右侧"能生效，所以：
   // · draftOrder：草稿之间的相对顺序；
@@ -44,6 +58,10 @@ export const tabsClient = `
   var dragId = null;
   var dropId = null;
   var dropAt = null;
+  // [CUSTOM- 2026-12-03] 正在拖动的分组图标 / 原生拖影抑制 / 恢复提问期间先不显示分组。
+  var dragGroupId = null;
+  var dragGhost = null;
+  var groupsSuspended = true;
   // [CUSTOM- 宿主解析出的默认目录（随 boot 到达）。**没有聚焦会话**时地址栏
   // 显示它 —— 连接适配器（npx 下载）那几十秒里面板正是"已连接、还没有会话"，那时整格空着
   // 会看着像坏了（090 当初把这一格隐藏，代价就是这个）。它同时是草稿页地址栏的兜底文案。
@@ -129,6 +147,269 @@ export const tabsClient = `
   function indexOfModelId(models, id) {
     for (var i = 0; i < models.length; i++) { if (models[i].id === id) { return i; } }
     return -1;
+  }
+
+  // --- Tab groups (grouped tab strip, 2026-12-03) --------------------------
+
+  function groupById(id) {
+    if (!id) { return null; }
+    for (var i = 0; i < tabGroups.groups.length; i++) {
+      if (tabGroups.groups[i].id === id) { return tabGroups.groups[i]; }
+    }
+    return null;
+  }
+
+  function groupColorCss(color) {
+    for (var i = 0; i < GROUP_COLORS.length; i++) {
+      if (GROUP_COLORS[i].id === color) { return GROUP_COLORS[i].css; }
+    }
+    return GROUP_COLORS[0].css;
+  }
+
+  /** Two-character badge: initials of words, else the first two characters. */
+  function groupBadge(name) {
+    var text = String(name || '').replace(/\\s+/g, ' ').replace(/^\\s+|\\s+$/g, '');
+    if (!text) { return '?'; }
+    var parts = text.split(' ');
+    if (parts.length > 1 && parts[0] && parts[1]) {
+      return (parts[0].charAt(0) + parts[1].charAt(0)).toUpperCase();
+    }
+    return text.slice(0, 2);
+  }
+
+  /** A tab's group id, or null. Drafts never belong to a group. */
+  function groupOfTabId(id) {
+    if (!id || kindOfTabId(id) === 'draft') { return null; }
+    var groupId = tabGroups.assignments[id];
+    return groupById(groupId) ? groupId : null;
+  }
+
+  function isGroupCollapsed(groupId) {
+    return tabGroups.collapsed.indexOf(groupId) >= 0;
+  }
+
+  /** Drafts are always visible; a session/restore tab is hidden only by its group. */
+  function isModelVisible(model) {
+    if (model.kind === 'draft') { return true; }
+    var groupId = groupOfTabId(model.id);
+    return !groupId || !isGroupCollapsed(groupId);
+  }
+
+  function visibleModelIds(models) {
+    models = models || tabModels();
+    var out = {};
+    for (var i = 0; i < models.length; i++) {
+      if (isModelVisible(models[i])) { out[models[i].id] = true; }
+    }
+    return out;
+  }
+
+  /** Split the flattened model order into the ungrouped run and each group's members. */
+  function groupPartition(models) {
+    var ungrouped = [];
+    var byGroup = {};
+    var i;
+    for (i = 0; i < tabGroups.groups.length; i++) { byGroup[tabGroups.groups[i].id] = []; }
+    for (i = 0; i < models.length; i++) {
+      var model = models[i];
+      if (model.kind !== 'draft') {
+        var groupId = groupOfTabId(model.id);
+        if (groupId) { byGroup[groupId].push(model); continue; }
+      }
+      ungrouped.push(model);
+    }
+    return { ungrouped: ungrouped, byGroup: byGroup };
+  }
+
+  /** Plain snapshot for the wire: never send the in-memory objects themselves. */
+  function groupsSnapshot() {
+    var assignments = {};
+    for (var key in tabGroups.assignments) {
+      if (Object.prototype.hasOwnProperty.call(tabGroups.assignments, key)) {
+        assignments[key] = tabGroups.assignments[key];
+      }
+    }
+    return {
+      groups: tabGroups.groups.map(function (group) {
+        return { id: group.id, name: group.name, color: group.color };
+      }),
+      assignments: assignments,
+      collapsed: tabGroups.collapsed.slice()
+    };
+  }
+
+  function persistTabGroups() {
+    NS.bridge.post({ type: 'setUiPref', tabGroups: groupsSnapshot() });
+  }
+
+  /** Defensive copy of what the host echoes back: unknown groups/colors are dropped. */
+  function normalizeTabGroups(raw) {
+    var out = { groups: [], assignments: {}, collapsed: [] };
+    var ids = {};
+    var list = raw && raw.groups && raw.groups.length ? raw.groups : [];
+    for (var i = 0; i < list.length; i++) {
+      var group = list[i] || {};
+      var id = typeof group.id === 'string' ? group.id : '';
+      if (!id || ids[id]) { continue; }
+      ids[id] = true;
+      out.groups.push({
+        id: id,
+        name: typeof group.name === 'string' && group.name ? group.name : 'Group',
+        color: typeof group.color === 'string' ? group.color : 'blue'
+      });
+    }
+    var assignments = raw && raw.assignments && typeof raw.assignments === 'object'
+      ? raw.assignments : {};
+    for (var key in assignments) {
+      if (Object.prototype.hasOwnProperty.call(assignments, key)
+          && typeof assignments[key] === 'string' && ids[assignments[key]]) {
+        out.assignments[key] = assignments[key];
+      }
+    }
+    var collapsed = raw && raw.collapsed && raw.collapsed.length ? raw.collapsed : [];
+    for (var c = 0; c < collapsed.length; c++) {
+      if (typeof collapsed[c] === 'string' && ids[collapsed[c]]
+          && out.collapsed.indexOf(collapsed[c]) < 0) {
+        out.collapsed.push(collapsed[c]);
+      }
+    }
+    return out;
+  }
+
+  /** Collapse state changes are the only group change that is purely visual. */
+  function toggleGroupCollapse(groupId) {
+    var group = groupById(groupId);
+    if (!group) { return; }
+    var at = tabGroups.collapsed.indexOf(groupId);
+    if (at >= 0) { tabGroups.collapsed.splice(at, 1); }
+    else { tabGroups.collapsed.push(groupId); }
+    persistTabGroups();
+    renderTabs();
+    ensureFocusVisible();
+  }
+
+  function assignSessionToGroup(sessionId, groupId) {
+    if (!sessionId || !groupById(groupId)) { return false; }
+    tabGroups.assignments[sessionId] = groupId;
+    // A tab moved into a collapsed group must become visible (GROUPTAB-030).
+    var at = tabGroups.collapsed.indexOf(groupId);
+    if (at >= 0) { tabGroups.collapsed.splice(at, 1); }
+    persistTabGroups();
+    renderTabs();
+    return true;
+  }
+
+  function removeSessionFromGroup(sessionId) {
+    if (!sessionId || !tabGroups.assignments[sessionId]) { return false; }
+    delete tabGroups.assignments[sessionId];
+    persistTabGroups();
+    renderTabs();
+    return true;
+  }
+
+  function createGroupForSession(sessionId, name) {
+    var clean = String(name || '').replace(/^\\s+|\\s+$/g, '').slice(0, 80);
+    if (!clean) { return null; }
+    var id = 'g-' + Date.now().toString(36) + '-' + (++groupSeq);
+    var color = GROUP_COLORS[tabGroups.groups.length % GROUP_COLORS.length].id;
+    tabGroups.groups.push({ id: id, name: clean, color: color });
+    if (sessionId) { tabGroups.assignments[sessionId] = id; }
+    persistTabGroups();
+    renderTabs();
+    return id;
+  }
+
+  function renameGroup(groupId, name) {
+    var group = groupById(groupId);
+    var clean = String(name || '').replace(/^\\s+|\\s+$/g, '').slice(0, 80);
+    if (!group || !clean) { return false; }
+    group.name = clean;
+    persistTabGroups();
+    renderTabs();
+    return true;
+  }
+
+  function setGroupColor(groupId, color) {
+    var group = groupById(groupId);
+    if (!group) { return false; }
+    var known = false;
+    for (var i = 0; i < GROUP_COLORS.length; i++) {
+      if (GROUP_COLORS[i].id === color) { known = true; break; }
+    }
+    if (!known) { return false; }
+    group.color = color;
+    persistTabGroups();
+    renderTabs();
+    return true;
+  }
+
+  /** Deleting a group moves its sessions back to ungrouped (assignments are dropped).
+   *  'closeSessions' is opt-in (the confirm dialog's checkbox, default off). */
+  function deleteGroup(groupId, closeSessions) {
+    var at = -1;
+    for (var i = 0; i < tabGroups.groups.length; i++) {
+      if (tabGroups.groups[i].id === groupId) { at = i; break; }
+    }
+    if (at < 0) { return false; }
+    if (closeSessions === true) {
+      var s;
+      for (s = 0; s < state.sessions.length; s++) {
+        var sessionId = state.sessions[s].sessionId;
+        if (sessionId && tabGroups.assignments[sessionId] === groupId) {
+          NS.bridge.post({ type: 'closeSession', sessionId: sessionId });
+        }
+      }
+      var keptRestoring = [];
+      for (s = 0; s < restoring.length; s++) {
+        var restoreId = restoring[s].sessionId;
+        if (restoreId && tabGroups.assignments[restoreId] === groupId) {
+          NS.bridge.post({ type: 'forgetRestorable', sessionId: restoreId });
+        } else {
+          keptRestoring.push(restoring[s]);
+        }
+      }
+      restoring = keptRestoring;
+    }
+    tabGroups.groups.splice(at, 1);
+    for (var key in tabGroups.assignments) {
+      if (Object.prototype.hasOwnProperty.call(tabGroups.assignments, key)
+          && tabGroups.assignments[key] === groupId) {
+        delete tabGroups.assignments[key];
+      }
+    }
+    var collapsedAt = tabGroups.collapsed.indexOf(groupId);
+    if (collapsedAt >= 0) { tabGroups.collapsed.splice(collapsedAt, 1); }
+    persistTabGroups();
+    renderTabs();
+    return true;
+  }
+
+  /**
+   * [CUSTOM- The active tab must not stay hidden inside a collapsed group
+   * (GROUPTAB-028): fall back to the nearest visible tab on the left, then right.
+   * Nothing is auto-expanded to find a candidate.
+   */
+  function ensureFocusVisible() {
+    var focused = state.focusedId;
+    if (!focused) { return; }
+    var groupId = groupOfTabId(focused);
+    if (!groupId || !isGroupCollapsed(groupId)) { return; }
+    var models = tabModels();
+    var at = indexOfModelId(models, focused);
+    if (at < 0) { return; }
+    var visible = visibleModelIds();
+    var fallback = null;
+    for (var i = at - 1; i >= 0; i--) {
+      if (visible[models[i].id]) { fallback = models[i]; break; }
+    }
+    if (!fallback) {
+      for (var j = at + 1; j < models.length; j++) {
+        if (visible[models[j].id]) { fallback = models[j]; break; }
+      }
+    }
+    if (!fallback) { return; }
+    if (fallback.kind === 'draft') { if (NS.draft && NS.draft.focus) { NS.draft.focus(fallback.id); } }
+    else { activateModel(fallback); }
   }
 
   /** 草稿只活在客户端：清掉已经不存在的 draftId，新增的按 drafts 原顺序接在后面。 */
@@ -471,6 +752,7 @@ export const tabsClient = `
         closeDefaultAgentMenu();
         if (!open) {
           defaultAgentMenu.className = 'picker-menu default-agent-menu open';
+          if (defaultAgentBtn) { defaultAgentBtn.className = 'tab-settings tab-agent on'; }
           renderDefaultAgentMenu();
           placeDefaultAgentMenu();
         }
@@ -701,6 +983,85 @@ export const tabsClient = `
     return (typeof x === 'number' && isFinite(x)) ? x : null;
   }
 
+  /** [CUSTOM- 2026-12-03] Suppress Chromium's drag image: the tab must not follow the
+   *  pointer. The source tab dims and the insertion line does the talking. */
+  function suppressDragImage(event) {
+    if (!event || !event.dataTransfer || !event.dataTransfer.setDragImage) { return; }
+    if (!dragGhost) {
+      dragGhost = NS.dom.el('div', 'tab-drag-ghost');
+      if (document.body && document.body.appendChild) { document.body.appendChild(dragGhost); }
+    }
+    try { event.dataTransfer.setDragImage(dragGhost, 0, 0); } catch (e) { /* 桩 DOM */ }
+  }
+
+  /** Group segments in DOM order. The ungrouped run has data-group-id = null. */
+  function groupSegments() {
+    var out = [];
+    if (!tabsEl || !tabsEl.querySelectorAll) { return out; }
+    var nodes = tabsEl.querySelectorAll('.tab-group');
+    for (var i = 0; i < nodes.length; i++) {
+      var id = nodes[i].getAttribute ? nodes[i].getAttribute('data-group-id') : null;
+      out.push({ node: nodes[i], groupId: id || null });
+    }
+    return out;
+  }
+
+  /** The ungrouped run's wrapper (present only when groups exist). */
+  function plainSegment() {
+    if (!tabsEl || !tabsEl.querySelectorAll) { return null; }
+    var nodes = tabsEl.querySelectorAll('.tab-group-plain');
+    if (nodes.length === 0) { return null; }
+    return { node: nodes[0], groupId: null };
+  }
+
+  /** The group segment under the pointer; gaps pick the nearest, far edges = ungrouped. */
+  function groupSegmentAt(x) {
+    var segments = groupSegments();
+    if (segments.length === 0) { return null; }
+    var best = null;
+    var bestDist = Infinity;
+    var minLeft = Infinity;
+    var maxRight = -Infinity;
+    for (var i = 0; i < segments.length; i++) {
+      var rect = segments[i].node.getBoundingClientRect
+        ? segments[i].node.getBoundingClientRect() : null;
+      if (!rect || !(rect.width > 0)) { continue; }
+      minLeft = Math.min(minLeft, rect.left);
+      maxRight = Math.max(maxRight, rect.left + rect.width);
+      if (x >= rect.left && x <= rect.left + rect.width) { return segments[i]; }
+      var dist = x < rect.left ? rect.left - x : x - (rect.left + rect.width);
+      if (dist < bestDist) { bestDist = dist; best = segments[i]; }
+    }
+    // Outside the whole run: that is the ungrouped "drop out of a group" area.
+    if (x < minLeft || x > maxRight) { return null; }
+    return best;
+  }
+
+  /** Insertion index among a segment's visible tabs (source tab excluded). */
+  function segmentInsertIndex(segment, x, fromId) {
+    if (!segment || !segment.node.querySelectorAll) { return 0; }
+    var tabs = segment.node.querySelectorAll('.tab');
+    var index = 0;
+    for (var i = 0; i < tabs.length; i++) {
+      var id = tabs[i].getAttribute('data-session-id')
+        || tabs[i].getAttribute('data-restore-id')
+        || tabs[i].getAttribute('data-draft-id');
+      if (!id || id === fromId) { continue; }
+      var rect = tabs[i].getBoundingClientRect ? tabs[i].getBoundingClientRect() : null;
+      if (!rect || !(rect.width > 0)) { continue; }
+      if (x > rect.left + rect.width / 2) { index += 1; }
+    }
+    return index;
+  }
+
+  function clearGroupFeedback() {
+    var segments = groupSegments();
+    for (var i = 0; i < segments.length; i++) {
+      segments[i].node.className = String(segments[i].node.className || '')
+        .replace(/ (drop-target|drop-before|drop-after|dragging)/g, '');
+    }
+  }
+
   /** 横坐标对应的插入位（0..n，n = 插到最后）与此刻屏幕上的会话 id 顺序。 */
   function boundaryFor(x) {
     var tabs = allTabNodes();
@@ -716,6 +1077,29 @@ export const tabsClient = `
       if (mid === null || x > mid) { index += 1; }
     }
     return { index: index, ids: ids };
+  }
+
+  /**
+   * [CUSTOM- 2026-12-03] Drag feedback: same-group / ungrouped gets the insertion
+   * line; a different group gets a whole-segment highlight. Drafts cannot be dropped
+   * into a group (they have no stable session id yet).
+   */
+  function updateDragFeedback(x) {
+    clearGroupFeedback();
+    if (!dragId) { return; }
+    var segment = groupSegmentAt(x);
+    var targetGroupId = segment ? segment.groupId : null;
+    var sourceGroupId = groupOfTabId(dragId);
+    var isDraft = kindOfTabId(dragId) === 'draft';
+    if (isDraft && targetGroupId) { clearIndicator(); return; }
+    if (!isDraft && targetGroupId !== sourceGroupId) {
+      clearIndicator();
+      var highlight = segment && segment.node ? segment.node
+        : (plainSegment() ? plainSegment().node : null);
+      if (highlight) { highlight.className = String(highlight.className || '') + ' drop-target'; }
+      return;
+    }
+    markBoundary(boundaryFor(x).index);
   }
 
   /** 落点指示线：第 index 个 tab 的左侧；index === n 时画在最后一个的右侧。 */
@@ -746,62 +1130,114 @@ export const tabsClient = `
 
   function endDrag() {
     dragId = null;
+    dragGroupId = null;
     dropId = null;
     dropAt = null;
     var tabs = allTabNodes();
     for (var i = 0; i < tabs.length; i++) {
       tabs[i].node.className = String(tabs[i].node.className || '').replace(/ (dragging|drop-before|drop-after)/g, '');
     }
+    clearGroupFeedback();
+  }
+
+  function removeFromList(list, id) {
+    var at = list.indexOf(id);
+    if (at >= 0) { list.splice(at, 1); }
   }
 
   /**
-   * 把 'fromId' 搬到 'ids' 里的第 'index' 位，即"插在当前位置为 index 的那条之前"
-   * （index === ids.length 表示插到最后）。搬完原地不动时返回 false —— 判据是**搬动前后
-   * 的数组内容**，所以"插到自己原来的位置"不会白白重渲染一次、也不会白写一次 globalState。
+   * [CUSTOM- 2026-12-03] Cross-group move: dropping on a group changes ownership and
+   * position in one step; dropping outside every group returns the tab to ungrouped.
+   * The stored order is rebuilt group-contiguous (ungrouped first, then group order),
+   * which is exactly what the strip renders.
    */
-  function moveTo(fromId, index, ids) {
-    var from = ids.indexOf(fromId);
-    if (from < 0) { return false; }
-    var before = ids.slice();
-    ids.splice(from, 1);
-    // 摘掉自己之后，原来在它右边的那些都左移了一位 —— 目标下标要跟着挪。
-    var to = from < index ? index - 1 : index;
-    if (to < 0) { to = 0; }
-    if (to > ids.length) { to = ids.length; }
-    ids.splice(to, 0, fromId);
-    for (var i = 0; i < ids.length; i++) { if (ids[i] !== before[i]) { return true; } }
-    return false;
+  function dropTabIntoGroup(fromId, targetGroupId, localIndex) {
+    if (targetGroupId && !groupById(targetGroupId)) { targetGroupId = null; }
+    var models = tabModels();
+    var ungrouped = [];
+    var byGroup = {};
+    var i;
+    for (i = 0; i < tabGroups.groups.length; i++) { byGroup[tabGroups.groups[i].id] = []; }
+    for (i = 0; i < models.length; i++) {
+      if (models[i].kind === 'draft') { continue; }
+      var id = models[i].id;
+      var groupId = groupOfTabId(id);
+      if (groupId && byGroup[groupId]) { byGroup[groupId].push(id); }
+      else { ungrouped.push(id); }
+    }
+    // The order the strip renders BEFORE this drop: ungrouped first, then group order.
+    var beforeVisual = ungrouped.slice();
+    for (i = 0; i < tabGroups.groups.length; i++) {
+      beforeVisual = beforeVisual.concat(byGroup[tabGroups.groups[i].id] || []);
+    }
+    removeFromList(ungrouped, fromId);
+    for (var key in byGroup) {
+      if (Object.prototype.hasOwnProperty.call(byGroup, key)) { removeFromList(byGroup[key], fromId); }
+    }
+    var target = targetGroupId ? byGroup[targetGroupId] : ungrouped;
+    var at = Math.max(0, Math.min(localIndex, target.length));
+    target.splice(at, 0, fromId);
+
+    var next = ungrouped.slice();
+    for (i = 0; i < tabGroups.groups.length; i++) {
+      next = next.concat(byGroup[tabGroups.groups[i].id] || []);
+    }
+
+    var previousGroup = groupOfTabId(fromId);
+    var changed = previousGroup !== targetGroupId || beforeVisual.length !== next.length;
+    for (i = 0; i < next.length && !changed; i++) {
+      if (beforeVisual[i] !== next[i]) { changed = true; }
+    }
+    if (targetGroupId) {
+      tabGroups.assignments[fromId] = targetGroupId;
+      var collapsedAt = tabGroups.collapsed.indexOf(targetGroupId);
+      if (collapsedAt >= 0) { tabGroups.collapsed.splice(collapsedAt, 1); changed = true; }
+    } else {
+      delete tabGroups.assignments[fromId];
+    }
+    if (!changed) { renderTabs(); return; }
+    tabOrder = next;
+    // 一次提交同时写顺序与归属：宿主分两条处理会留下"只换组/只换位"的中间态。
+    NS.bridge.post({ type: 'setUiPref', tabOrder: next, tabGroups: groupsSnapshot() });
+    renderTabs();
   }
 
   function dropOn(x) {
     var fromId = dragId;
-    var boundary = boundaryFor(x);
-    var index = boundary.index;
-    var ids = boundary.ids;
     var fromKind = fromId ? kindOfTabId(fromId) : null;
+    var boundary = boundaryFor(x);
+    var segment = groupSegmentAt(x);
+    var targetGroupId = segment ? segment.groupId : null;
     endDrag();
     // 诊断常驻（本仓库的既有风格，见 scroll# / markdownRendered）：真机若仍"松手复位"，
     // 这一行与 dragStart 那一行合起来就能区分三种断法 —— dragstart 没跑 / drop 没到 /
     // 落了但顺序被别的东西覆盖（那就看日志里这条之后的 uiPrefs 回话）。
-    console.warn('[vac] tabdrag drop from=' + String(fromId) + ' to=' + index + ' order=' + ids.join(','));
+    console.warn('[vac] tabdrag drop from=' + String(fromId) + ' to=' + boundary.index
+      + ' group=' + String(targetGroupId) + ' order=' + boundary.ids.join(','));
     if (!fromId) { return; }
     if (fromKind === 'draft') {
-      dropDraftAt(fromId, index, ids);
+      // Drafts have no stable session id: they stay in the ungrouped run.
+      if (targetGroupId) { return; }
+      dropDraftAt(fromId, boundary.index, boundary.ids);
       return;
     }
-    // [CUSTOM- 会话只和会话排（宿主 tabOrder 里没有草稿）。落点折算成"前面有几条会话"。
-    var sessionIds = [];
-    var sessionIndex = 0;
-    for (var i = 0; i < ids.length; i++) {
-      if (kindOfTabId(ids[i]) === 'draft') { continue; }
-      if (i < index) { sessionIndex += 1; }
-      sessionIds.push(ids[i]);
+    var localSegment = segment || (targetGroupId ? null : plainSegment());
+    // Dropping on a collapsed group has no visible members to aim between: append.
+    var localIndex;
+    if (targetGroupId && isGroupCollapsed(targetGroupId)) {
+      localIndex = 1e9;
+    } else if (localSegment) {
+      localIndex = segmentInsertIndex(localSegment, x, fromId);
+    } else {
+      // No DOM segment to measure (flat strip, or an empty ungrouped run): count the
+      // target's visible members before the boundary instead.
+      localIndex = 0;
+      for (var bi = 0; bi < boundary.index; bi++) {
+        if (boundary.ids[bi] === fromId || kindOfTabId(boundary.ids[bi]) === 'draft') { continue; }
+        if (groupOfTabId(boundary.ids[bi]) === targetGroupId) { localIndex += 1; }
+      }
     }
-    if (!moveTo(fromId, sessionIndex, sessionIds)) { return; }
-    tabOrder = sessionIds;
-    // 先落盘再重渲染：渲染若抛错，顺序也已经交上去了（两件事没有共享的失败点）。
-    NS.bridge.post({ type: 'setUiPref', tabOrder: sessionIds });
-    renderTabs();
+    dropTabIntoGroup(fromId, targetGroupId, localIndex);
   }
 
   /**
@@ -853,12 +1289,22 @@ export const tabsClient = `
     renderTabs();
   }
 
-  /** 宿主 globalState 里那份顺序（随 boot 的 uiPrefs 到达；空表 = 保持原顺序）。 */
+  /** 宿主 globalState 里那份顺序与分组（随 boot 的 uiPrefs 到达）。两项独立到达。 */
   function applyPrefs(prefs) {
+    var changed = false;
     var order = prefs && prefs.tabOrder;
-    if (!order || !order.length) { return; }
-    tabOrder = order.slice();
+    if (order && order.length) {
+      tabOrder = order.slice();
+      changed = true;
+    }
+    if (prefs && prefs.tabGroups) {
+      tabGroups = normalizeTabGroups(prefs.tabGroups);
+      changed = true;
+    }
+    if (!changed) { return; }
     renderTabs();
+    // [CUSTOM- 另一个面 / 重载恢复的收起状态可能把当前活动的分组收起来：焦点回退。
+    ensureFocusVisible();
   }
 
   /**
@@ -926,6 +1372,56 @@ export const tabsClient = `
     return true;
   }
 
+  /** [CUSTOM- 2026-12-03] Group reorder drop feedback: a vertical line on the segment. */
+  function markGroupDrop(x) {
+    var segments = groupSegments().filter(function (segment) { return !!segment.groupId; });
+    if (segments.length === 0) { return; }
+    clearGroupFeedback();
+    var index = 0;
+    for (var i = 0; i < segments.length; i++) {
+      var rect = segments[i].node.getBoundingClientRect
+        ? segments[i].node.getBoundingClientRect() : null;
+      if (rect && rect.width > 0 && x > rect.left + rect.width / 2) { index += 1; }
+    }
+    var side = index >= segments.length ? 'after' : 'before';
+    var target = segments[Math.min(index, segments.length - 1)];
+    target.node.className = String(target.node.className || '') + ' drop-' + side;
+  }
+
+  function dropGroupOn(x) {
+    var fromId = dragGroupId;
+    var segments = groupSegments().filter(function (segment) { return !!segment.groupId; });
+    var ids = [];
+    var index = 0;
+    for (var i = 0; i < segments.length; i++) {
+      var rect = segments[i].node.getBoundingClientRect
+        ? segments[i].node.getBoundingClientRect() : null;
+      if (rect && rect.width > 0 && x > rect.left + rect.width / 2) { index += 1; }
+      ids.push(segments[i].groupId);
+    }
+    endDrag();
+    if (!fromId) { return; }
+    var fromAt = ids.indexOf(fromId);
+    if (fromAt < 0) { return; }
+    ids.splice(fromAt, 1);
+    var to = fromAt < index ? index - 1 : index;
+    if (to < 0) { to = 0; }
+    if (to > ids.length) { to = ids.length; }
+    ids.splice(to, 0, fromId);
+    var before = [];
+    for (var b = 0; b < tabGroups.groups.length; b++) { before.push(tabGroups.groups[b].id); }
+    var same = before.length === ids.length;
+    for (var s = 0; s < ids.length && same; s++) { if (before[s] !== ids[s]) { same = false; } }
+    if (same) { return; }
+    var byId = {};
+    for (var g = 0; g < tabGroups.groups.length; g++) { byId[tabGroups.groups[g].id] = tabGroups.groups[g]; }
+    var next = [];
+    for (var n = 0; n < ids.length; n++) { if (byId[ids[n]]) { next.push(byId[ids[n]]); } }
+    tabGroups.groups = next;
+    persistTabGroups();
+    renderTabs();
+  }
+
   /**
    * [CUSTOM- 落点容器是整条标签栏：dragover / drop / dragleave 都挂在它身上。
    * 每个 tab 自己只留 dragstart（谁被拖）与 dragend（拖动结束归位清理）。
@@ -933,26 +1429,29 @@ export const tabsClient = `
   function installDrag() {
     if (!stripEl) { return; }
     stripEl.addEventListener('dragover', function (event) {
-      if (!dragId) { return; }
+      if (!dragId && !dragGroupId) { return; }
       var x = pointerX(event);
       if (x === null) { return; }
       if (event.preventDefault) { event.preventDefault(); }
       if (event.dataTransfer) { event.dataTransfer.dropEffect = 'move'; }
-      markBoundary(boundaryFor(x).index);
+      if (dragGroupId) { markGroupDrop(x); return; }
+      updateDragFeedback(x);
     });
     stripEl.addEventListener('drop', function (event) {
-      if (!dragId) { return; }
+      if (!dragId && !dragGroupId) { return; }
       var x = pointerX(event);
       if (x === null) { return; }
       if (event.preventDefault) { event.preventDefault(); }
+      if (dragGroupId) { dropGroupOn(x); return; }
       dropOn(x);
     });
     stripEl.addEventListener('dragleave', function (event) {
       // 子节点之间移动也会冒上来（relatedTarget 仍在条带内）—— 只有真离开条带才清指示线。
-      if (!dragId) { return; }
+      if (!dragId && !dragGroupId) { return; }
       var to = event.relatedTarget;
       if (to && stripEl.contains && stripEl.contains(to)) { return; }
       clearIndicator();
+      clearGroupFeedback();
     });
   }
 
@@ -968,23 +1467,116 @@ export const tabsClient = `
       // 有些浏览器不给 dataTransfer 挂数据就取消整次拖拽 —— 写个占位值最稳。
       try { event.dataTransfer.setData('text/plain', model.id); } catch (e) { /* 桩 DOM 没有它 */ }
     }
+    // [CUSTOM- 2026-12-03] 不再让页签跟着鼠标飘：源页签淡化 + 落点指示线表达拖动。
+    suppressDragImage(event);
     tab.className = String(tab.className || '') + ' dragging';
     console.warn('[vac] tabdrag start=' + model.id);
   }
 
   function renderTabs() {
+    if (!tabsEl) { return; }
     // 重建会移除触发悬停的节点，mouseleave 不会再到达 —— 先收起自绘提示。
     hideTip();
     NS.dom.clear(tabsEl);
     var models = tabModels();
+    var visibleIds = visibleModelIds(models);
+    var visible = [];
+    for (var v = 0; v < models.length; v++) {
+      if (visibleIds[models[v].id]) { visible.push(models[v]); }
+    }
     // Roving tabindex: exactly ONE tab in the tab order across both kinds (the
     // standard tablist pattern, and arrow keys move between them) so Tab does
     // not stop once per session on the way to the composer.
     var activeSeen = false;
-    for (var i = 0; i < models.length; i++) { if (isActiveModel(models[i])) { activeSeen = true; break; } }
+    for (var i = 0; i < visible.length; i++) { if (isActiveModel(visible[i])) { activeSeen = true; break; } }
+    var visibleIndex = {};
+    for (var vi = 0; vi < visible.length; vi++) { visibleIndex[visible[vi].id] = vi; }
 
-    for (var j = 0; j < models.length; j++) {
-      (function (model, index) {
+    // [CUSTOM- 2026-12-03] Restore prompt is up: do not show group icons until the
+    // user chooses. Restore brings the groups back with the tabs; New session
+    // discards them (boot calls setGroupsSuspended / discardGroups).
+    if (groupsSuspended) {
+      for (var fi = 0; fi < visible.length; fi++) {
+        tabsEl.appendChild(buildTabNode(visible[fi], visibleIndex[visible[fi].id], activeSeen));
+      }
+      updateDensity();
+      return;
+    }
+
+    // [CUSTOM- 2026-12-03] 群组模式：先渲染未分组（草稿永远在这里），再按 groups
+    // 的创建顺序渲染分组段。空组仍保留一个组图标（没有独立的分组管理器，删掉图标就
+    // 再也删不掉这个组了）。
+    var parts = groupPartition(models);
+    if (parts.ungrouped.length > 0) {
+      // No groups = keep the original flat strip (one wrapper less, and the DOM shape
+      // existing tests/behaviour rely on); with groups, ungrouped tabs get their own run.
+      var plain = tabGroups.groups.length === 0
+        ? tabsEl : NS.dom.el('div', 'tab-group tab-group-plain');
+      for (var ui = 0; ui < parts.ungrouped.length; ui++) {
+        var um = parts.ungrouped[ui];
+        if (visibleIds[um.id]) { plain.appendChild(buildTabNode(um, visibleIndex[um.id], activeSeen)); }
+      }
+      if (plain !== tabsEl) { tabsEl.appendChild(plain); }
+    }
+    for (var gi = 0; gi < tabGroups.groups.length; gi++) {
+      var group = tabGroups.groups[gi];
+      var collapsed = isGroupCollapsed(group.id);
+      var members = parts.byGroup[group.id] || [];
+      var segment = NS.dom.el('div', 'tab-group' + (collapsed ? ' collapsed' : ''));
+      segment.setAttribute('data-group-id', group.id);
+      if (segment.style && segment.style.setProperty) {
+        segment.style.setProperty('--vac-group-color', groupColorCss(group.color));
+      }
+      var pill = NS.dom.el('button', 'tab-group-pill');
+      pill.type = 'button';
+      pill.setAttribute('data-group-pill', '');
+      pill.setAttribute('data-group-id', group.id);
+      pill.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      pill.title = group.name + ' (' + members.length
+        + (members.length === 1 ? ' session' : ' sessions') + ') \\u2014 click to '
+        + (collapsed ? 'expand' : 'collapse') + ', right-click to manage';
+      pill.setAttribute('aria-label', pill.title);
+      var badge = NS.dom.el('span', 'tab-group-badge', groupBadge(group.name));
+      badge.setAttribute('aria-hidden', 'true');
+      pill.appendChild(badge);
+      pill.addEventListener('click', (function (groupId) {
+        return function (event) {
+          if (event && event.preventDefault) { event.preventDefault(); }
+          if (event && event.stopPropagation) { event.stopPropagation(); }
+          toggleGroupCollapse(groupId);
+        };
+      })(group.id));
+      // [CUSTOM- 2026-12-03] 拖动组图标给分组排序（点击仍是收起/展开，阈值由原生拖拽管）。
+      pill.setAttribute('draggable', 'true');
+      pill.addEventListener('dragstart', (function (groupId, segmentEl) {
+        return function (event) {
+          if (event && event.stopPropagation) { event.stopPropagation(); }
+          dragGroupId = groupId;
+          if (event && event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'move';
+            try { event.dataTransfer.setData('text/plain', groupId); } catch (e) { /* 桩 DOM */ }
+          }
+          suppressDragImage(event);
+          segmentEl.className = String(segmentEl.className || '') + ' dragging';
+        };
+      })(group.id, segment));
+      pill.addEventListener('dragend', function () { endDrag(); });
+      segment.appendChild(pill);
+      if (!collapsed) {
+        for (var mi = 0; mi < members.length; mi++) {
+          var member = members[mi];
+          if (visibleIds[member.id]) {
+            segment.appendChild(buildTabNode(member, visibleIndex[member.id], activeSeen));
+          }
+        }
+      }
+      tabsEl.appendChild(segment);
+    }
+    updateDensity();
+  }
+
+  /** One tab node; the group rendering composes these under their own segments. */
+  function buildTabNode(model, index, activeSeen) {
         var active = isActiveModel(model);
         var isDraft = model.kind === 'draft';
         var isRestore = model.kind === 'restore';
@@ -1003,6 +1595,11 @@ export const tabsClient = `
         // [CUSTOM- 2026-10-29] 右键菜单 "Copy working directory" 用；草稿/待恢复没有真正的会话目录。
         if (!isDraft && !isRestore && model.summary && model.summary.cwd) {
           tab.setAttribute('data-cwd', model.summary.cwd);
+        }
+        // [CUSTOM- 2026-12-02] 右键 'New Session in This Folder' 会连同这个会话的
+        // agent 一起继承（目录之外再带上 agent 类型），菜单运行时代码从这里读。
+        if (!isDraft && !isRestore && model.summary && model.summary.agentName) {
+          tab.setAttribute('data-agent', model.summary.agentName);
         }
         // [CUSTOM- 2026-10-29] 未读标记也写到 tab 上：即使 running 的优先级让圆点暂时是蓝色，
         // 右键菜单仍能知道"已经标记过未读"并置灰。
@@ -1109,10 +1706,9 @@ export const tabsClient = `
           tab.addEventListener('dragstart', function (event) { dragStart(tab, model, event); });
           tab.addEventListener('dragend', function () { endDrag(); });
         }
-        tabsEl.appendChild(tab);
-      })(models[j], j);
-    }
-    updateDensity();
+        var groupId = groupOfTabId(model.id);
+        if (groupId) { tab.setAttribute('data-group-id', groupId); }
+        return tab;
   }
 
   /**
@@ -1192,6 +1788,7 @@ export const tabsClient = `
 
   function closeDefaultAgentMenu() {
     if (defaultAgentMenu) { defaultAgentMenu.className = 'picker-menu default-agent-menu'; }
+    if (defaultAgentBtn) { defaultAgentBtn.className = 'tab-settings tab-agent'; }
   }
 
   /**
@@ -1228,6 +1825,11 @@ export const tabsClient = `
       ? NS.icons.icon(agentIconKind(agentKindOf(name)), 'btn-icon')
       : null;
     if (glyph) { defaultAgentBtn.appendChild(glyph); }
+    // [CUSTOM- 2026-12-02 用户要求：与会话目录栏同一套观感 —— 品牌图标 + 下拉三角，
+    // 一眼看出这是一颗可切换的下拉按钮，而不是一个"点了不知道会发生什么"的图标。
+    // 只显示图标与三角：agent 工具名不占页签栏宽度，名称在悬停提示与菜单里。
+    var caret = NS.icons && NS.icons.icon ? NS.icons.icon('chevron', 'tab-agent-caret') : null;
+    if (caret) { defaultAgentBtn.appendChild(caret); }
     var title = 'Default agent: ' + name + ' (click to change)';
     defaultAgentBtn.title = title;
     defaultAgentBtn.setAttribute('aria-label', title);
@@ -1669,7 +2271,48 @@ export const tabsClient = `
     // [CUSTOM- 右键菜单「在右侧新建 Session」：把刚创建的草稿插到指定 tab 右边。
     placeDraftAfter: placeDraftAfter,
     // [CUSTOM- 草稿首条消息建出真会话后，按草稿原来的位置给它占位（见函数注释）。
-    adoptDraftPosition: adoptDraftPosition
+    adoptDraftPosition: adoptDraftPosition,
+    // [CUSTOM- 2026-12-03 页签分组：右键菜单读/写分组状态（见 contextMenu.itemsFor）。
+    groupInfoForSession: function (sessionId) {
+      var groupId = groupOfTabId(sessionId);
+      var groups = tabGroups.groups.map(function (group) {
+        return { id: group.id, name: group.name, color: group.color };
+      });
+      return { groupId: groupId, groups: groups };
+    },
+    groupColorChoices: function () {
+      return GROUP_COLORS.map(function (color) {
+        return { id: color.id, label: color.label, css: color.css };
+      });
+    },
+    groupName: function (groupId) {
+      var group = groupById(groupId);
+      return group ? group.name : '';
+    },
+    groupDetails: function (groupId) {
+      var group = groupById(groupId);
+      return group ? { id: group.id, name: group.name, color: group.color } : null;
+    },
+    assignSessionToGroup: assignSessionToGroup,
+    removeSessionFromGroup: removeSessionFromGroup,
+    createGroupForSession: createGroupForSession,
+    renameGroup: renameGroup,
+    setGroupColor: setGroupColor,
+    deleteGroup: deleteGroup,
+    toggleGroupCollapse: toggleGroupCollapse,
+    // [CUSTOM- 2026-12-03 恢复提问期间隐藏分组图标；New session 时把分组一起丢弃。
+    setGroupsSuspended: function (value) {
+      var next = value === true;
+      if (next === groupsSuspended) { return; }
+      groupsSuspended = next;
+      renderTabs();
+    },
+    discardGroups: function () {
+      tabGroups = { groups: [], assignments: {}, collapsed: [] };
+      groupsSuspended = false;
+      persistTabGroups();
+      renderTabs();
+    }
   };
 })(window.__vac = window.__vac || {});
 `;

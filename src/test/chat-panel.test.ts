@@ -52,7 +52,7 @@ import { toToolCallView } from '../ui/chat/content/toolCalls';
 import type { ChatSurface, SurfaceKey } from '../ui/chat/ChatSurface';
 // [CUSTOM- `resolveAutoConnect` / `PanelPrefsIO` are exported so this
 // file can drive the settings seam with a stub instead of the developer's settings.json.
-import { ChatPanelHost, insertSessionAfter, resolveAutoConnect, type PanelPrefsIO } from '../ui/chat/ChatPanelHost';
+import { ChatPanelHost, insertSessionAfter, resolveAutoConnect, sanitizeTabGroups, type PanelPrefsIO } from '../ui/chat/ChatPanelHost';
 // [CUSTOM- The notification seam (see RecordingChannel).
 import type { NoticeChannel } from '../ui/chat/SessionNotifier';
 import {
@@ -4504,6 +4504,29 @@ suite('chat panel: 新会话 tab 插到源 tab 右侧', () => {
       ['a', 'restoring', 'b'], 'an id already present is moved, not copied');
     assert.deepStrictEqual(insertSessionAfter(['a'], ['a'], 'missing', 'n'),
       ['a', 'n'], 'unknown source falls back to the end');
+  });
+
+  // [CUSTOM- 2026-12-03 页签分组：宿主只做边界校验与一致性清理，语义归客户端。
+  test('sanitizeTabGroups drops dangling ids and keeps a deliberate empty write', () => {
+    assert.deepStrictEqual(sanitizeTabGroups({
+      groups: [
+        { id: 'g1', name: ' Core ', color: 'blue' },
+        { id: 'g1', name: 'duplicate', color: 'red' },
+        { id: '', name: 'no id', color: 'blue' },
+        { id: 'g2', name: '', color: 'nope' },
+      ],
+      assignments: { s1: 'g1', s2: 'missing', s3: 7 },
+      collapsed: ['g1', 'missing', 'g1'],
+    }), {
+      groups: [
+        { id: 'g1', name: 'Core', color: 'blue' },
+        { id: 'g2', name: 'Group', color: 'nope' },
+      ],
+      assignments: { s1: 'g1' },
+      collapsed: ['g1'],
+    }, 'invalid parts are dropped, a missing name gets a readable fallback');
+    assert.deepStrictEqual(sanitizeTabGroups({}), { groups: [], assignments: {}, collapsed: [] },
+      'an explicit empty object deletes every group');
   });
 
   test('newSessionInDirectory writes the new id right after the source', async () => {

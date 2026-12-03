@@ -33,6 +33,9 @@ export const stateCardClient = `
   var recoverSessions = [];
   var restorePref = 'ask';
   var restoreAskable = false;
+  // [CUSTOM- 2026-12-02 用户报：点 Restore 后、会话真正加载完之前，卡片写着 "X is ready"，
+  // 看起来像已经恢复好了。restoring 由 boot 在开始/结束（宿主回执）时置位。
+  var restoring = false;
   var errorText = '';
   // [CUSTOM- 「+」在未连接时按下的意图：它要的是一张**新草稿**，不是一个已有会话。
   // 连接成功后由 boot 消费（见 boot 的 case 'connection'）。
@@ -68,6 +71,10 @@ export const stateCardClient = `
   function titleFor(p) {
     if (p === 'disconnected') { return agentLabel; }
     if (p === 'connecting') { return 'Connecting to ' + agentLabel + '\\u2026'; }
+    if (p === 'restoring') {
+      var n = recoverSessions.length;
+      return 'Restoring ' + n + (n === 1 ? ' session' : ' sessions') + '\\u2026';
+    }
     if (p === 'ready') { return agentLabel + ' is ready'; }
     return TITLES[p];
   }
@@ -75,6 +82,8 @@ export const stateCardClient = `
     booting: 'Loading the chat panel\\u2026',
     disconnected: 'Connect to start a session in this panel.',
     connecting: 'Starting the agent process. npx may need to download the package the first time.',
+    // [CUSTOM- 2026-12-02：恢复中不要再写 "ready"，否则用户以为已经恢复好了。
+    restoring: 'Bringing back the sessions from your last window.',
     ready: 'Type your first message below to start a session.',
     // [CUSTOM- 用户报：「在这个界面发出第一条消息后，要等较长时间消息区才有反应」。
     //
@@ -112,6 +121,8 @@ export const stateCardClient = `
 
   function phase() {
     if (connecting) { return 'connecting'; }
+    // [CUSTOM- 恢复中压过 ready：会话还没 load 完时面板不能声称已就绪。
+    if (connected && restoring) { return 'restoring'; }
     // [CUSTOM- 提问**压过 ready**：面板空着、上次还有会话时，用户先要回答这个。
     if (connected && restoreVisible()) { return 'restore'; }
     // [CUSTOM- 建会话只在**已连接**时成立：socket 若半路掉了，就退回 disconnected
@@ -134,9 +145,9 @@ export const stateCardClient = `
   function render() {
     if (!els) { return; }
     var p = phase();
-    // [CUSTOM- 「在等」的两态：连接中 / 建会话中。转圈、aria-busy 与"按钮退场"
-    // 三条都按它算 —— 免得两个相位各写一遍、迟早漏一处。
-    var waiting = (p === 'connecting' || p === 'creating' || p === 'booting');
+    // [CUSTOM- 「在等」的四态：连接中 / 恢复中 / 建会话中 / 首帧加载。转圈、aria-busy
+    // 与"按钮退场"三条都按它算 —— 免得几个相位各写一遍、迟早漏一处。
+    var waiting = (p === 'connecting' || p === 'creating' || p === 'booting' || p === 'restoring');
     var asking = p === 'restore';
     setText(els.title, asking ? restoreTitle() : titleFor(p));
     // [CUSTOM- 连接中若拿到了 agent 的 stderr（npx 在下载那几行），就**用它**代替
@@ -158,7 +169,7 @@ export const stateCardClient = `
     }
     // ready 态的按钮整块退场（连同它的间距），不是只把它藏起来。[195] 建会话中同理：
     // 那一刻按 Connect 没有意义（而且 connect 按钮的相位文案会跟卡片的标题打架）。
-    if (els.actions) { els.actions.hidden = asking || p === 'ready' || p === 'creating' || p === 'booting'; }
+    if (els.actions) { els.actions.hidden = asking || p === 'ready' || p === 'creating' || p === 'booting' || p === 'restoring'; }
     // [CUSTOM- 提问那一组自己一套按钮 + 一行"记住我的选择"。
     if (els.restoreActions) { els.restoreActions.hidden = !asking; }
     if (els.restoreAccept) {
@@ -169,7 +180,7 @@ export const stateCardClient = `
     // 已连接时也不问"要不要自动连接"：连上了，用户要的是
     // 去下面打字，而开关管的是"下次打开这个面板"，留在这儿只是噪音。它仍然只在**未连接**时
     // 出现——那正是用户会想关掉它的时刻。
-    if (els.autoRow) { els.autoRow.hidden = asking || p === 'ready' || p === 'creating' || p === 'booting'; }
+    if (els.autoRow) { els.autoRow.hidden = asking || p === 'ready' || p === 'creating' || p === 'booting' || p === 'restoring'; }
     if (els.card) { els.card.setAttribute('aria-busy', waiting ? 'true' : 'false'); }
     // [CUSTOM- 相位是**整块面板**的状态，不只属于卡片：header 上的按钮要不要
     // 露出来（未连接时只剩历史和地址）由 CSS 按这个属性决定。写在 body 上，而不是让每个
@@ -407,10 +418,19 @@ export const stateCardClient = `
     render();
   }
 
+  /** [CUSTOM- 2026-12-02] boot 在点 Restore 时置 true，宿主回 restoreFinished 时置 false。 */
+  function setRestoring(value) {
+    var next = value === true;
+    if (next === restoring) { return; }
+    restoring = next;
+    render();
+  }
+
   NS.stateCard = {
     init: init,
     // [CUSTOM- 会话恢复：喂数据 + 问"现在是不是该问用户"。
     setRestore: setRestore,
+    setRestoring: setRestoring,
     setRestorePref: function (value) { booted = true; restorePref = value || 'ask'; render(); },
     isRestorePending: function () { return phase() === 'restore'; },
     noteBoot: noteBoot,

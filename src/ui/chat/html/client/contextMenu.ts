@@ -22,6 +22,8 @@ export const contextMenuClient = `
 
   var menu = null;
   var itemsEl = null;
+  // [CUSTOM- 2026-12-03 二级菜单（「分组」「颜色」这类）：一个与根菜单并列的浮层。
+  var subEl = null;
 
   /** IME 合成中（含死键 / AltGraph）的 Escape 属于输入法，不是菜单快捷键。 */
   function composing(event) {
@@ -96,6 +98,114 @@ export const contextMenuClient = `
   }
 
   /**
+   * [CUSTOM- 2026-12-03] 页签右键的「Group」一级菜单：新建 / 移动到已有分组 / 移出
+   * 都收在二级菜单里（菜单项太多时更容易定位）。归属与分组配置由 tabs.ts 持有。
+   */
+  function groupItemsFor(sessionId, anchor) {
+    if (!sessionId || !NS.tabs || !NS.tabs.groupInfoForSession) { return []; }
+    var info = NS.tabs.groupInfoForSession(sessionId);
+    var children = [{
+      label: 'New Group\\u2026',
+      run: function (event) {
+        if (!NS.popover || !NS.popover.prompt) { return; }
+        NS.popover.prompt({
+          title: 'New Group',
+          message: 'Name for this tab group (the badge shows its first two characters)',
+          value: '',
+          confirmLabel: 'Create',
+          anchor: anchor,
+          event: event,
+          onSubmit: function (value) {
+            var name = String(value === undefined || value === null ? '' : value).trim();
+            if (name) { NS.tabs.createGroupForSession(sessionId, name); }
+          }
+        });
+      }
+    }];
+    if (info.groups.length > 0) { children.push({ separator: true }); }
+    for (var i = 0; i < info.groups.length; i++) {
+      (function (group) {
+        var current = info.groupId === group.id;
+        children.push({
+          label: current ? 'In Group: ' + group.name : 'Move to ' + group.name,
+          disabled: current,
+          disabledTitle: 'Already in this group',
+          run: function () { NS.tabs.assignSessionToGroup(sessionId, group.id); }
+        });
+      })(info.groups[i]);
+    }
+    if (info.groupId) {
+      children.push({ separator: true });
+      children.push({
+        label: 'Remove from Group',
+        run: function () { NS.tabs.removeSessionFromGroup(sessionId); }
+      });
+    }
+    return [{ label: 'Group', children: children }];
+  }
+
+  /** Right-click a group pill: rename, color (submenu with swatches) and delete. */
+  function groupPillItems(groupId, anchor) {
+    var details = NS.tabs && NS.tabs.groupDetails ? NS.tabs.groupDetails(groupId) : null;
+    if (!details) { return []; }
+    var items = [{
+      label: 'Rename Group\\u2026',
+      run: function (event) {
+        if (!NS.popover || !NS.popover.prompt) { return; }
+        NS.popover.prompt({
+          title: 'Rename Group',
+          message: 'Group name (the badge shows its first two characters)',
+          value: details.name,
+          confirmLabel: 'Rename',
+          anchor: anchor,
+          event: event,
+          onSubmit: function (value) {
+            var name = String(value === undefined || value === null ? '' : value).trim();
+            if (name && name !== details.name) { NS.tabs.renameGroup(groupId, name); }
+          }
+        });
+      }
+    }];
+    var colors = NS.tabs.groupColorChoices ? NS.tabs.groupColorChoices() : [];
+    var colorChildren = [];
+    for (var i = 0; i < colors.length; i++) {
+      (function (color) {
+        colorChildren.push({
+          label: color.label,
+          swatch: color.css,
+          disabled: color.id === details.color,
+          disabledTitle: 'Current color',
+          run: function () { NS.tabs.setGroupColor(groupId, color.id); }
+        });
+      })(colors[i]);
+    }
+    if (colorChildren.length > 0) {
+      items.push({ label: 'Color', children: colorChildren });
+    }
+    items.push({ separator: true });
+    items.push({
+      label: 'Delete Group',
+      run: function (event) {
+        var remove = function (closeSessions) { NS.tabs.deleteGroup(groupId, closeSessions === true); };
+        if (NS.popover && NS.popover.confirm && NS.popover.confirm({
+          title: 'Delete Group',
+          message: 'Delete group "' + details.name + '"? Its sessions move back to ungrouped.',
+          confirmLabel: 'Delete',
+          cancelLabel: 'Cancel',
+          danger: true,
+          checkboxLabel: 'Also close the sessions in this group',
+          checkboxChecked: false,
+          anchor: anchor,
+          event: event,
+          onConfirm: remove
+        })) { return; }
+        remove(false);
+      }
+    });
+    return items;
+  }
+
+  /**
    * Context-appropriate items. Only what actually applies is listed, so no item is
    * ever a no-op (that was the whole complaint about the native menu).
    */
@@ -153,6 +263,12 @@ export const contextMenuClient = `
       if (!path) { path = String(addr.textContent || ''); }
       return [{ label: 'Copy', run: function () { copy(path); } }];
     }
+    // [CUSTOM- 2026-12-03] 分组图标（群组模式）：改名 / 颜色 / 删除。
+    var groupPill = target && target.closest ? target.closest('[data-group-pill]') : null;
+    if (groupPill) {
+      var pillGroupId = groupPill.getAttribute('data-group-id') || '';
+      return groupPillItems(pillGroupId, groupPill);
+    }
     var tab = target && target.closest ? target.closest('.tab') : null;
     if (tab) {
       var tabItems = [];
@@ -186,6 +302,8 @@ export const contextMenuClient = `
               NS.bridge.postForSession({ type: 'markUnread', sessionId: tab.getAttribute('data-session-id') });
             }
           });
+          // [CUSTOM- 2026-12-03 分隔线：菜单变长后分组定位。
+          tabItems.push({ separator: true });
           // [CUSTOM- 2026-11-12 用户要求：在**当前 tab 右侧**开一个 New Session，
           // 使用默认目录。草稿是客户端本地的页签，不经过宿主建会话。
           tabItems.push({
@@ -202,12 +320,14 @@ export const contextMenuClient = `
           // [CUSTOM- 会话 tab 右键：在这个会话的目录里开一个 New Session。
           // 2026-11-12 起它**不再直接建会话**：只创建一个预填该目录的草稿（New Session 的
           // 初始状态），用户发出首条消息时才真正创建 —— 与 "+" 创建的路径完全一致。
+          // [CUSTOM- 2026-12-02] 同时继承源会话的 agent 类型（草稿页地址栏仍可再改）。
           tabItems.push({
             label: 'New Session in This Folder',
             run: function () {
               if (!NS.draft || !NS.draft.start) { return; }
               var cwd = tab.getAttribute('data-cwd') || undefined;
-              var draft = NS.draft.start(cwd);
+              var agentName = tab.getAttribute('data-agent') || undefined;
+              var draft = NS.draft.start(cwd, agentName);
               var anchor = tab.getAttribute('data-session-id');
               if (draft && anchor && NS.tabs && NS.tabs.placeDraftAfter) {
                 NS.tabs.placeDraftAfter(draft.draftId, anchor);
@@ -215,12 +335,19 @@ export const contextMenuClient = `
             }
           });
           // [CUSTOM- 复制会话 = 在末尾 fork（不带 messageId），新会话继承源会话的上下文与消息记录。
+          tabItems.push({ separator: true });
           tabItems.push({
             label: 'Duplicate',
             run: function () {
               NS.bridge.postForSession({ type: 'duplicateSession', sessionId: tab.getAttribute('data-session-id') });
             }
           });
+          // [CUSTOM- 2026-12-03 分组（群组模式）：一级菜单「Group」，新建/移动在二级。
+          tabItems.push({ separator: true });
+          var sessionForGroups = tab.getAttribute('data-session-id');
+          var groupItems = groupItemsFor(sessionForGroups, tab);
+          for (var g = 0; g < groupItems.length; g++) { tabItems.push(groupItems[g]); }
+          tabItems.push({ separator: true });
         }
         // [CUSTOM- 2026-10-29] Copy working directory：没有 cwd 的会话置灰。
         var tabCwd = tab.getAttribute('data-cwd') || '';
@@ -243,8 +370,14 @@ export const contextMenuClient = `
           label: 'Copy Session ID',
           run: function () { copy(tab.getAttribute('data-session-id')); }
         });
+      } else if (tab.getAttribute('data-restore-id') && !sideSurface) {
+        // [CUSTOM- 2026-12-03] 待恢复的 tab 已有稳定 sessionId（只是还没 load），
+        // 也能预先分组；其余真会话专有动作不出现。
+        var restoreGroupItems = groupItemsFor(tab.getAttribute('data-restore-id'), tab);
+        for (var rg = 0; rg < restoreGroupItems.length; rg++) { tabItems.push(restoreGroupItems[rg]); }
       }
       // Close 永远在最后（草稿/待恢复 tab 只有它）。
+      if (tabItems.length > 0) { tabItems.push({ separator: true }); }
       tabItems.push({
         label: 'Close',
         run: function (event) {
@@ -297,6 +430,17 @@ export const contextMenuClient = `
     var selected = selectionText();
     var sourceSessionId = NS.bridge.currentSessionId ? NS.bridge.currentSessionId() : '';
     var inMessages = !!(target && target.closest && target.closest('.messages'));
+    // [CUSTOM- 2026-12-03 记录区里的 Markdown 链接（SafeMarkdown 写的是 data-href，
+    // 不写真实 href）：右键给出可复制的链接地址。它不是选区，不能被 Copy selection 代替。
+    var linkEl = target && target.closest ? target.closest('[data-href]') : null;
+    var linkHref = linkEl ? String(linkEl.getAttribute('data-href') || '') : '';
+    if (linkHref) {
+      items.push({
+        label: 'Copy link address',
+        run: function () { copy(linkHref); }
+      });
+      items.push({ separator: true });
+    }
     // [CUSTOM- 通用项叫 'Copy selection'，不叫 'Copy'：用户看到一条**永远灰着**的
     // Copy 会问"这是干什么的"（实际上它就是复制当前选区，右键时通常没有选区）。
     // 标签本身说明语义，灰态才不显得像坏了。上下文专属的 Copy（大纲行 / 地址栏）
@@ -383,29 +527,88 @@ export const contextMenuClient = `
     return items;
   }
 
+  function closeSub() {
+    if (subEl) { subEl.hidden = true; NS.dom.clear(subEl); }
+  }
+
+  function openSub(anchor, items, focusFirst) {
+    if (!subEl || !anchor) { return; }
+    NS.dom.clear(subEl);
+    for (var i = 0; i < items.length; i++) { subEl.appendChild(makeMenuItem(items[i])); }
+    subEl.hidden = false;
+    var rect = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
+    if (!rect) { return; }
+    var box = subEl.getBoundingClientRect ? subEl.getBoundingClientRect() : null;
+    var width = (box && box.width) || 180;
+    var height = (box && box.height) || 0;
+    var viewportWidth = window.innerWidth || 800;
+    var viewportHeight = window.innerHeight || 600;
+    var left = rect.right + 2;
+    if (left + width > viewportWidth - 8) { left = rect.left - width - 2; }
+    left = Math.max(4, left);
+    var top = rect.top;
+    if (height > 0 && top + height > viewportHeight - 8) {
+      top = Math.max(4, viewportHeight - height - 8);
+    }
+    subEl.style.left = left + 'px';
+    subEl.style.top = top + 'px';
+    if (focusFirst) {
+      var first = subEl.querySelector('.ctx-item:not(:disabled)');
+      if (first && first.focus) { first.focus(); }
+    }
+  }
+
+  function makeMenuItem(item) {
+    if (item.separator) {
+      var sep = NS.dom.el('div', 'ctx-sep');
+      sep.setAttribute('role', 'separator');
+      return sep;
+    }
+    var hasChildren = !!(item.children && item.children.length);
+    var btn = NS.dom.el('button', 'ctx-item' + (hasChildren ? ' has-sub' : ''));
+    btn.type = 'button';
+    if (item.swatch) {
+      var swatch = NS.dom.el('span', 'ctx-swatch');
+      if (swatch.style) { swatch.style.background = item.swatch; }
+      btn.appendChild(swatch);
+    }
+    btn.appendChild(NS.dom.el('span', 'ctx-item-label', item.label));
+    if (hasChildren) {
+      btn.appendChild(NS.dom.el('span', 'ctx-sub-caret', '\\u25b8'));
+    }
+    if (item.disabled) {
+      btn.disabled = true;
+      btn.title = item.disabledTitle || 'Select some text first';
+      return btn;
+    }
+    if (hasChildren) {
+      var openIt = function (focusFirst) { openSub(btn, item.children, focusFirst); };
+      btn.addEventListener('mouseenter', function () { openIt(false); });
+      btn.addEventListener('focus', function () { openIt(false); });
+      btn.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        openIt(true);
+      });
+      return btn;
+    }
+    btn.addEventListener('mouseenter', closeSub);
+    btn.addEventListener('click', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      // 带上事件：浮层用它认出"打开自己的这一下"，否则同一次 click 冒泡到 document
+      // 会被浮层的"点外面关闭"判据当成外部点击，刚开就关。
+      item.run(event);
+    });
+    return btn;
+  }
+
   function render(target) {
+    closeSub();
     NS.dom.clear(itemsEl);
     var items = itemsFor(target);
-    for (var i = 0; i < items.length; i++) {
-      (function (item) {
-        var btn = NS.dom.el('button', 'ctx-item', item.label);
-        btn.type = 'button';
-        if (item.disabled) {
-          btn.disabled = true;
-          btn.title = item.disabledTitle || 'Select some text first';
-        } else {
-          btn.addEventListener('click', function (event) {
-            event.preventDefault();
-            event.stopPropagation();
-            close();
-            // 带上事件：浮层用它认出"打开自己的这一下"，否则同一次 click 冒泡到 document
-            // 会被浮层的"点外面关闭"判据当成外部点击，刚开就关。
-            item.run(event);
-          });
-        }
-        itemsEl.appendChild(btn);
-      })(items[i]);
-    }
+    for (var i = 0; i < items.length; i++) { itemsEl.appendChild(makeMenuItem(items[i])); }
   }
 
   /** Keep the menu inside the viewport (flip up / left when it would overflow). */
@@ -418,6 +621,7 @@ export const contextMenuClient = `
   }
 
   function close() {
+    closeSub();
     if (!menu || menu.hidden) { return; }
     menu.hidden = true;
   }
@@ -435,6 +639,11 @@ export const contextMenuClient = `
     menu = NS.dom.qs('ctxMenu');
     if (!menu) { return; }
     itemsEl = menu.querySelector('.ctx-items');
+    // [CUSTOM- 2026-12-03 二级菜单浮层（与根菜单并列、position:fixed）。
+    subEl = NS.dom.el('div', 'ctx-submenu');
+    subEl.setAttribute('role', 'menu');
+    subEl.hidden = true;
+    menu.appendChild(subEl);
 
     // Take the menu over from Chromium entirely: leaving the native one in place
     // would give two menus, and the native one offers Cut/Paste that mean nothing
@@ -449,9 +658,37 @@ export const contextMenuClient = `
       if (event.key === 'Escape' && !menu.hidden && !composing(event)) {
         event.preventDefault();
         event.stopPropagation();
+        // 层级：先收二级菜单，再收根菜单。
+        if (subEl && !subEl.hidden) { closeSub(); return; }
         close();
       }
     }, true);
+    // 键盘路径：上下移动、右开子菜单、左收子菜单（根菜单自身的 Escape 在 document 上）。
+    menu.addEventListener('keydown', function (event) {
+      if (!menu || menu.hidden || composing(event)) { return; }
+      var inSub = !!(subEl && !subEl.hidden && subEl.contains && subEl.contains(event.target));
+      var scope = inSub ? subEl : itemsEl;
+      var buttons = scope.querySelectorAll('.ctx-item:not(:disabled)');
+      var index = -1;
+      for (var i = 0; i < buttons.length; i++) { if (buttons[i] === event.target) { index = i; } }
+      if (event.key === 'ArrowDown') {
+        if (event.preventDefault) { event.preventDefault(); }
+        var down = buttons[(index + 1) % buttons.length];
+        if (down && down.focus) { down.focus(); }
+      } else if (event.key === 'ArrowUp') {
+        if (event.preventDefault) { event.preventDefault(); }
+        var up = buttons[(index - 1 + buttons.length) % buttons.length];
+        if (up && up.focus) { up.focus(); }
+      } else if (event.key === 'ArrowRight' && !inSub) {
+        var parent = event.target && event.target.closest ? event.target.closest('.has-sub') : null;
+        if (parent && parent.click) { if (event.preventDefault) { event.preventDefault(); } parent.click(); }
+      } else if (event.key === 'ArrowLeft' && inSub) {
+        if (event.preventDefault) { event.preventDefault(); }
+        closeSub();
+        var opener = itemsEl.querySelector('.has-sub');
+        if (opener && opener.focus) { opener.focus(); }
+      }
+    });
     // Any click, scroll or resize dismisses it - a floating menu that outlives its
     // context is worse than no menu. EXCEPT scrolls coming from the transcript:
     // streamed output auto-follows and would otherwise close the menu on every
