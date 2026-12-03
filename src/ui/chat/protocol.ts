@@ -107,7 +107,7 @@ export interface SessionMeta {
   modes: SessionModeState | null;
   models: SessionModelState | null;
   configOptions: SessionConfigOption[] | null;
-  availableCommands: Array<{ name: string; description: string; inputHint?: string | null }>;
+  availableCommands: Array<{ name: string; description: string; inputHint?: string | null; kind?: string | null }>;
   usage: {
     used: number;
     size: number;
@@ -226,6 +226,11 @@ export interface TabGroupsPref {
   groups: TabGroupDef[];
   assignments: Record<string, string>;
   collapsed: string[];
+  /** [CUSTOM- 2026-12-03] Visual strip order outside group members:
+   *  `tab:<sessionId>` for ungrouped tabs, `group:<groupId>` for segments. This is what
+   *  lets a group sit between two ungrouped tabs (and vice versa). Missing in older
+   *  records → ungrouped tabs first, then groups. */
+  layout?: string[];
 }
 
 /** Webview UI prefs that must survive webview disposal (window reload / editor-panel

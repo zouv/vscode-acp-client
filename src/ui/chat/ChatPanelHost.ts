@@ -6521,11 +6521,20 @@ function sessionOf(manager: SessionManager, sessionId: string): SessionInfo | un
  * 否则客户端要按来源分两套读法——那正是 pitfalls #19 说的"跨边界的重复知识"。
  */
 function wireCommands(session: SessionInfo | undefined): SessionMeta['availableCommands'] {
-  return (session?.availableCommands ?? []).map(c => ({
-    name: c.name,
-    description: c.description,
-    inputHint: (c.input as any)?.hint ?? null,
-  }));
+  return (session?.availableCommands ?? []).map(c => {
+    const meta = c._meta as { kind?: unknown; jetbrains?: { air?: { kind?: unknown } } } | null | undefined;
+    const airKind = meta?.jetbrains?.air?.kind;
+    const kind = typeof airKind === 'string' ? airKind
+      : (typeof meta?.kind === 'string' ? meta.kind : null);
+    return {
+      name: c.name,
+      description: c.description,
+      inputHint: (c.input as any)?.hint ?? null,
+      // [CUSTOM- 2026-12-03] AIR-aware adapters mark skill commands here; the slash list
+      // groups them under "Skills". Absent → everything is a plain command.
+      ...(kind ? { kind } : {}),
+    };
+  });
 }
 
 /**
@@ -6577,7 +6586,22 @@ export function sanitizeTabGroups(value: unknown): TabGroupsPref {
     collapsed.push(entry);
     if (collapsed.length >= 100) { break; }
   }
-  return { groups, assignments, collapsed };
+  // [CUSTOM- 2026-12-03] Mixed visual order: `tab:<sessionId>` / `group:<groupId>`.
+  // Unknown prefixes and dangling groups are dropped; duplicates are not meaningful.
+  const layout: string[] = [];
+  const rawLayout = Array.isArray(raw.layout) ? raw.layout : [];
+  for (const entry of rawLayout) {
+    if (typeof entry !== 'string' || entry.length > 300) { continue; }
+    if (entry.startsWith('group:')) {
+      if (!ids.has(entry.slice('group:'.length))) { continue; }
+    } else if (!entry.startsWith('tab:')) {
+      continue;
+    }
+    if (layout.includes(entry)) { continue; }
+    layout.push(entry);
+    if (layout.length >= 500) { break; }
+  }
+  return { groups, assignments, collapsed, layout };
 }
 
 /**

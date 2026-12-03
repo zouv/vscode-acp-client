@@ -534,7 +534,7 @@ export const contextMenuClient = `
   function openSub(anchor, items, focusFirst) {
     if (!subEl || !anchor) { return; }
     NS.dom.clear(subEl);
-    for (var i = 0; i < items.length; i++) { subEl.appendChild(makeMenuItem(items[i])); }
+    for (var i = 0; i < items.length; i++) { subEl.appendChild(makeMenuItem(items[i], true)); }
     subEl.hidden = false;
     var rect = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : null;
     if (!rect) { return; }
@@ -558,7 +558,7 @@ export const contextMenuClient = `
     }
   }
 
-  function makeMenuItem(item) {
+  function makeMenuItem(item, inSub) {
     if (item.separator) {
       var sep = NS.dom.el('div', 'ctx-sep');
       sep.setAttribute('role', 'separator');
@@ -592,7 +592,9 @@ export const contextMenuClient = `
       });
       return btn;
     }
-    btn.addEventListener('mouseenter', closeSub);
+    // [CUSTOM- 2026-12-03 只有根菜单项在悬停时收起二级菜单。二级菜单里的子项也挂
+    // mouseenter 的话，鼠标刚移进二级菜单就被它自己的子项关掉了（用户报的"来不及点"）。
+    if (!inSub) { btn.addEventListener('mouseenter', closeSub); }
     btn.addEventListener('click', function (event) {
       event.preventDefault();
       event.stopPropagation();
@@ -608,7 +610,7 @@ export const contextMenuClient = `
     closeSub();
     NS.dom.clear(itemsEl);
     var items = itemsFor(target);
-    for (var i = 0; i < items.length; i++) { itemsEl.appendChild(makeMenuItem(items[i])); }
+    for (var i = 0; i < items.length; i++) { itemsEl.appendChild(makeMenuItem(items[i], false)); }
   }
 
   /** Keep the menu inside the viewport (flip up / left when it would overflow). */

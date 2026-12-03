@@ -346,8 +346,11 @@ export function styles(): string {
   }
   .tab-group.collapsed .tab-group-badge { opacity: 0.78; }
   .tab-group .tab.active {
-    box-shadow: inset 0 2px 0 var(--vscode-tab-activeBorderTop, var(--vscode-focusBorder)),
+    /* [CUSTOM- 2026-12-03 分组内的活动页签整圈都用组色：此前顶部 2px 仍取主题的
+       tab-activeBorderTop（蓝色），和组色描边拼在一起像两种颜色。 */
+    box-shadow: inset 0 2px 0 var(--vac-group-color),
       inset 0 0 0 1px var(--vac-group-color);
+    border-color: var(--vac-group-color);
   }
   /* [CUSTOM- 2026-12-03 拖动反馈：页签不再跟着鼠标飘（由 JS 关掉原生 drag image），
      改为源页签淡化 + 落点指示；跨组时给整个目标组段一层组色底纹。 */
@@ -362,6 +365,13 @@ export function styles(): string {
   .tab-group.drop-before { box-shadow: inset 2px 0 0 var(--vscode-focusBorder); }
   .tab-group.drop-after { box-shadow: inset -2px 0 0 var(--vscode-focusBorder); }
   .tab-group.dragging { opacity: 0.45; }
+  /* [CUSTOM- 2026-12-03 整条页签栏共用的插入线：按指针落点的真实 x 定位，跨组/组间
+     间隙/分组图标左侧都能画对。 */
+  .tab-insert {
+    position: fixed; width: 3px; border-radius: 2px;
+    background: var(--vscode-focusBorder);
+    pointer-events: none; z-index: 40;
+  }
   .tab-new {
     flex: 0 0 auto; margin-left: 4px; padding: 2px 8px; cursor: pointer;
     background: transparent; color: var(--vscode-foreground);
@@ -3369,7 +3379,33 @@ export function styles(): string {
     border-radius: 3px; box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0,0,0,0.3));
     margin-bottom: 4px;
   }
-  .slash-item { padding: 3px 8px; cursor: pointer; }
+  /* [CUSTOM- 2026-12-03 '/' 列表改为一行紧凑信息：分组标题 + 图标 + 命令名 + 单行省略的描述。 */
+  .slash-group {
+    padding: 7px 10px 3px;
+    font-size: 0.78em; font-weight: 600; letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--vscode-descriptionForeground);
+  }
+  .slash-item {
+    display: flex; align-items: center; gap: 8px;
+    padding: 4px 10px; cursor: pointer;
+  }
+  .slash-icon {
+    flex: 0 0 auto; width: 18px; height: 18px; border-radius: 4px;
+    display: inline-flex; align-items: center; justify-content: center;
+    background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+    color: var(--vscode-foreground);
+  }
+  .slash-icon-glyph svg { display: block; width: 12px; height: 12px; }
+  .slash-name {
+    flex: 0 0 auto; font-weight: 600;
+    color: var(--vscode-foreground); white-space: nowrap;
+  }
+  .slash-desc {
+    flex: 1 1 auto; min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    color: var(--vscode-descriptionForeground); font-size: 0.9em;
+  }
   .slash-item.active { background: var(--vscode-editorSuggestWidget-selectedBackground, var(--vscode-list-activeSelectionBackground)); }
   .slash-name { font-family: var(--vscode-editor-font-family); }
   .slash-desc { color: var(--vscode-descriptionForeground); font-size: 0.88em; margin-left: 8px; }

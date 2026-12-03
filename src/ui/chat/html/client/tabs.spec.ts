@@ -192,9 +192,9 @@ describe('chat tabs: draft position becomes the session position', () => {
     bridge.post.mockClear();
 
     expect(tabs.adoptDraftPosition('d1', 'fresh')).toBe(true);
-    expect(bridge.post).toHaveBeenCalledWith({
+    expect(bridge.post).toHaveBeenCalledWith(expect.objectContaining({
       type: 'setUiPref', tabOrder: ['a', 'fresh', 'b', 'c'],
-    });
+    }));
   });
 
   it('builds a complete order instead of appending an unknown session', () => {
@@ -205,9 +205,9 @@ describe('chat tabs: draft position becomes the session position', () => {
     bridge.post.mockClear();
 
     expect(tabs.adoptDraftPosition('d1', 'fresh')).toBe(true);
-    expect(bridge.post).toHaveBeenCalledWith({
+    expect(bridge.post).toHaveBeenCalledWith(expect.objectContaining({
       type: 'setUiPref', tabOrder: ['a', 'b', 'fresh'],
-    });
+    }));
   });
 
   it('keeps the remembered slot of a closed session', () => {
@@ -222,9 +222,9 @@ describe('chat tabs: draft position becomes the session position', () => {
     expect(tabs.adoptDraftPosition('d1', 'fresh')).toBe(true);
     // The live strip is a, [draft], c. 'fresh' goes before c while 'b' keeps the
     // slot it had in the persisted order (it reopens next to a, before fresh).
-    expect(bridge.post).toHaveBeenCalledWith({
+    expect(bridge.post).toHaveBeenCalledWith(expect.objectContaining({
       type: 'setUiPref', tabOrder: ['a', 'b', 'fresh', 'c'],
-    });
+    }));
   });
 });
 

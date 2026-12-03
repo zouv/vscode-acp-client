@@ -853,18 +853,46 @@ export const composerClient = `
     }
     if (matches.length === 0) { hideSlash(); return; }
 
+    matches = orderedSlashMatches(matches);
     state.slashMatches = matches;
     if (state.slashIndex >= matches.length) { state.slashIndex = 0; }
     renderSlash();
   }
 
+  /** [CUSTOM- 2026-12-03] Skill commands render after plain commands (the Claude list
+   *  groups them under "Skills"); the order must match the keyboard selection index. */
+  function orderedSlashMatches(matches) {
+    var plain = [];
+    var skills = [];
+    for (var i = 0; i < matches.length; i++) {
+      if (matches[i] && matches[i].kind === 'skill') { skills.push(matches[i]); }
+      else { plain.push(matches[i]); }
+    }
+    return plain.concat(skills);
+  }
+
   function renderSlash() {
     NS.dom.clear(slashPopup);
+    var lastGroup = null;
     for (var i = 0; i < state.slashMatches.length; i++) {
       var cmd = state.slashMatches[i];
+      var isSkill = cmd.kind === 'skill';
+      var groupLabel = isSkill ? 'Skills' : 'Commands';
+      if (groupLabel !== lastGroup) {
+        var groupEl = NS.dom.el('div', 'slash-group', groupLabel);
+        groupEl.setAttribute('role', 'presentation');
+        slashPopup.appendChild(groupEl);
+        lastGroup = groupLabel;
+      }
       // [CUSTOM- A real <button>: the popup was mouse-only before.
       var item = NS.dom.el('button', 'slash-item' + (i === state.slashIndex ? ' active' : ''));
       item.type = 'button';
+      item.setAttribute('role', 'option');
+      var iconWrap = NS.dom.el('span', 'slash-icon');
+      var glyph = NS.icons && NS.icons.icon
+        ? NS.icons.icon(isSkill ? 'sparkle' : 'command', 'slash-icon-glyph') : null;
+      if (glyph) { iconWrap.appendChild(glyph); }
+      item.appendChild(iconWrap);
       item.appendChild(NS.dom.el('span', 'slash-name', '/' + cmd.name));
       var desc = cmd.description || cmd.inputHint || '';
       if (desc) { item.appendChild(NS.dom.el('span', 'slash-desc', desc)); }
@@ -946,7 +974,7 @@ export const composerClient = `
     var commands = commandList();
     if (commands.length === 0) { return; }
     input.focus();
-    state.slashMatches = commands;
+    state.slashMatches = orderedSlashMatches(commands);
     state.slashIndex = 0;
     renderSlash();
   }

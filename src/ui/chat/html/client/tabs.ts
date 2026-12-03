@@ -36,7 +36,7 @@ export const tabsClient = `
   // [CUSTOM- 2026-12-03 页签分组（群组模式）：组定义 + 会话归属 + 收起状态。
   // 与 tabOrder 同一条工作区级 uiPrefs；草稿不参与（纯本地、没有稳定会话 id）。
   // 组顺序 = groups 数组顺序（创建顺序）；页签栏先渲染未分组，再按组顺序渲染分组段。
-  var tabGroups = { groups: [], assignments: {}, collapsed: [] };
+  var tabGroups = { groups: [], assignments: {}, collapsed: [], layout: [] };
   var groupSeq = 0;
   // [CUSTOM- 受控色板：只存 token id，CSS 变量让浅色/深色主题各自适配；不接受任意 hex。
   var GROUP_COLORS = [
@@ -54,13 +54,12 @@ export const tabsClient = `
   //   没有锚点的草稿追加在末尾（与旧行为一致）。纯客户端内存，刷新即丢（草稿本来也不持久化）。
   var draftOrder = [];
   var draftAfter = {};
-  // 拖动中的会话 id 与落点（'before' | 'after'，相对 dropId）。
+  // 拖动中的会话 id。
   var dragId = null;
-  var dropId = null;
-  var dropAt = null;
   // [CUSTOM- 2026-12-03] 正在拖动的分组图标 / 原生拖影抑制 / 恢复提问期间先不显示分组。
   var dragGroupId = null;
   var dragGhost = null;
+  var insertEl = null;
   var groupsSuspended = true;
   // [CUSTOM- 宿主解析出的默认目录（随 boot 到达）。**没有聚焦会话**时地址栏
   // 显示它 —— 连接适配器（npx 下载）那几十秒里面板正是"已连接、还没有会话"，那时整格空着
@@ -204,21 +203,109 @@ export const tabsClient = `
     return out;
   }
 
-  /** Split the flattened model order into the ungrouped run and each group's members. */
-  function groupPartition(models) {
-    var ungrouped = [];
-    var byGroup = {};
+  function groupToken(groupId) { return 'group:' + groupId; }
+  function tabToken(sessionId) { return 'tab:' + sessionId; }
+
+  /** Seed the mixed visual order when an older record has no layout: ungrouped tabs
+   *  first, then the groups (the pre-layout behaviour). */
+  function ensureLayout(models) {
+    if (tabGroups.layout && tabGroups.layout.length > 0) { return; }
+    var layout = [];
     var i;
-    for (i = 0; i < tabGroups.groups.length; i++) { byGroup[tabGroups.groups[i].id] = []; }
     for (i = 0; i < models.length; i++) {
-      var model = models[i];
-      if (model.kind !== 'draft') {
-        var groupId = groupOfTabId(model.id);
-        if (groupId) { byGroup[groupId].push(model); continue; }
+      if (models[i].kind !== 'draft' && !groupOfTabId(models[i].id)) {
+        layout.push(tabToken(models[i].id));
       }
-      ungrouped.push(model);
     }
-    return { ungrouped: ungrouped, byGroup: byGroup };
+    for (i = 0; i < tabGroups.groups.length; i++) { layout.push(groupToken(tabGroups.groups[i].id)); }
+    tabGroups.layout = layout;
+  }
+
+  function indexOfLayoutItem(items, id) {
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].kind === 'tab' && items[i].model.id === id) { return i; }
+    }
+    return -1;
+  }
+
+  /** Drafts are client-local and stay anchored to a tab (or the front / the end). */
+  function insertDraftItems(items) {
+    var rank = {};
+    var i;
+    for (i = 0; i < draftOrder.length; i++) { rank[draftOrder[i]] = i; }
+    var drafts = state.drafts.slice().sort(function (a, b) {
+      var ra = rank[a.draftId] === undefined ? 1e9 : rank[a.draftId];
+      var rb = rank[b.draftId] === undefined ? 1e9 : rank[b.draftId];
+      return ra - rb;
+    });
+    var offsets = {};
+    for (i = 0; i < drafts.length; i++) {
+      var draft = drafts[i];
+      var item = { kind: 'tab', model: { kind: 'draft', id: draft.draftId, draft: draft } };
+      var anchor = draftAfter[draft.draftId];
+      if (anchor === '__front__') {
+        var front = offsets['__front__'] === undefined ? 0 : offsets['__front__'];
+        items.splice(front, 0, item);
+        offsets['__front__'] = front + 1;
+        continue;
+      }
+      var at = anchor ? indexOfLayoutItem(items, anchor) : -1;
+      if (at < 0) { items.push(item); continue; }
+      var pos = offsets[anchor] === undefined ? at + 1 : offsets[anchor];
+      items.splice(pos, 0, item);
+      offsets[anchor] = pos + 1;
+    }
+  }
+
+  /**
+   * [CUSTOM- 2026-12-03] The strip's visual items in stored layout order.
+   * Group segments are atomic; ungrouped tabs (and drafts) are individual items, so a
+   * group may sit between two ungrouped tabs. tabGroups.layout holds this order;
+   * groups/tabs missing from it are appended (new groups, reopened sessions).
+   */
+  function layoutItems(models) {
+    ensureLayout(models);
+    var byId = {};
+    var i;
+    for (i = 0; i < models.length; i++) { byId[models[i].id] = models[i]; }
+    var items = [];
+    var seenGroups = {};
+    var seenTabs = {};
+    var tokens = tabGroups.layout || [];
+    for (i = 0; i < tokens.length; i++) {
+      var token = tokens[i];
+      if (typeof token !== 'string') { continue; }
+      if (token.indexOf('group:') === 0) {
+        var groupId = token.slice(6);
+        var group = groupById(groupId);
+        if (group && !seenGroups[groupId]) {
+          items.push({ kind: 'group', group: group });
+          seenGroups[groupId] = true;
+        }
+      } else if (token.indexOf('tab:') === 0) {
+        var id = token.slice(4);
+        var model = byId[id];
+        if (model && model.kind !== 'draft' && !groupOfTabId(id) && !seenTabs[id]) {
+          items.push({ kind: 'tab', model: model });
+          seenTabs[id] = true;
+        }
+      }
+    }
+    for (i = 0; i < tabGroups.groups.length; i++) {
+      var g = tabGroups.groups[i];
+      if (!seenGroups[g.id]) {
+        items.push({ kind: 'group', group: g });
+        seenGroups[g.id] = true;
+      }
+    }
+    for (i = 0; i < models.length; i++) {
+      var m = models[i];
+      if (m.kind === 'draft' || groupOfTabId(m.id) || seenTabs[m.id]) { continue; }
+      items.push({ kind: 'tab', model: m });
+      seenTabs[m.id] = true;
+    }
+    insertDraftItems(items);
+    return items;
   }
 
   /** Plain snapshot for the wire: never send the in-memory objects themselves. */
@@ -234,7 +321,8 @@ export const tabsClient = `
         return { id: group.id, name: group.name, color: group.color };
       }),
       assignments: assignments,
-      collapsed: tabGroups.collapsed.slice()
+      collapsed: tabGroups.collapsed.slice(),
+      layout: (tabGroups.layout || []).slice()
     };
   }
 
@@ -242,9 +330,31 @@ export const tabsClient = `
     NS.bridge.post({ type: 'setUiPref', tabGroups: groupsSnapshot() });
   }
 
+  /** Remove one 'tab:' / 'group:' token from the layout (no-op when absent). */
+  function removeLayoutToken(token) {
+    var at = tabGroups.layout.indexOf(token);
+    if (at >= 0) { tabGroups.layout.splice(at, 1); }
+  }
+
+  /** Insert a token right after another one, or append when the anchor is absent. */
+  function insertLayoutTokenAfter(anchorToken, token) {
+    if (tabGroups.layout.indexOf(token) >= 0) { return; }
+    var at = anchorToken ? tabGroups.layout.indexOf(anchorToken) : -1;
+    if (at >= 0) { tabGroups.layout.splice(at + 1, 0, token); }
+    else { tabGroups.layout.push(token); }
+  }
+
+  /** Replace one token with zero or more tokens (used when deleting a group). */
+  function replaceLayoutToken(token, next) {
+    var at = tabGroups.layout.indexOf(token);
+    if (at < 0) { tabGroups.layout = tabGroups.layout.concat(next); return; }
+    var args = [at, 1].concat(next);
+    Array.prototype.splice.apply(tabGroups.layout, args);
+  }
+
   /** Defensive copy of what the host echoes back: unknown groups/colors are dropped. */
   function normalizeTabGroups(raw) {
-    var out = { groups: [], assignments: {}, collapsed: [] };
+    var out = { groups: [], assignments: {}, collapsed: [], layout: [] };
     var ids = {};
     var list = raw && raw.groups && raw.groups.length ? raw.groups : [];
     for (var i = 0; i < list.length; i++) {
@@ -273,6 +383,17 @@ export const tabsClient = `
         out.collapsed.push(collapsed[c]);
       }
     }
+    var rawLayout = raw && raw.layout && raw.layout.length ? raw.layout : [];
+    for (var l = 0; l < rawLayout.length; l++) {
+      var token = rawLayout[l];
+      if (typeof token !== 'string' || out.layout.indexOf(token) >= 0) { continue; }
+      if (token.indexOf('group:') === 0) {
+        if (!ids[token.slice(6)]) { continue; }
+      } else if (token.indexOf('tab:') !== 0) {
+        continue;
+      }
+      out.layout.push(token);
+    }
     return out;
   }
 
@@ -291,6 +412,8 @@ export const tabsClient = `
   function assignSessionToGroup(sessionId, groupId) {
     if (!sessionId || !groupById(groupId)) { return false; }
     tabGroups.assignments[sessionId] = groupId;
+    // The tab leaves the ungrouped layout slot; it now renders inside the segment.
+    removeLayoutToken(tabToken(sessionId));
     // A tab moved into a collapsed group must become visible (GROUPTAB-030).
     var at = tabGroups.collapsed.indexOf(groupId);
     if (at >= 0) { tabGroups.collapsed.splice(at, 1); }
@@ -301,7 +424,11 @@ export const tabsClient = `
 
   function removeSessionFromGroup(sessionId) {
     if (!sessionId || !tabGroups.assignments[sessionId]) { return false; }
+    var groupId = tabGroups.assignments[sessionId];
     delete tabGroups.assignments[sessionId];
+    // [CUSTOM- 2026-12-03] Back to a bare ungrouped tab, right after the group segment
+    // it came from (the user can drag it elsewhere).
+    insertLayoutTokenAfter(groupToken(groupId), tabToken(sessionId));
     persistTabGroups();
     renderTabs();
     return true;
@@ -313,7 +440,15 @@ export const tabsClient = `
     var id = 'g-' + Date.now().toString(36) + '-' + (++groupSeq);
     var color = GROUP_COLORS[tabGroups.groups.length % GROUP_COLORS.length].id;
     tabGroups.groups.push({ id: id, name: clean, color: color });
-    if (sessionId) { tabGroups.assignments[sessionId] = id; }
+    if (sessionId) {
+      tabGroups.assignments[sessionId] = id;
+      // The new group inherits the tab's visual slot; the tab is then its member.
+      var at = tabGroups.layout.indexOf(tabToken(sessionId));
+      if (at >= 0) { tabGroups.layout.splice(at, 1, groupToken(id)); }
+      else { tabGroups.layout.push(groupToken(id)); }
+    } else {
+      tabGroups.layout.push(groupToken(id));
+    }
     persistTabGroups();
     renderTabs();
     return id;
@@ -371,12 +506,28 @@ export const tabsClient = `
       restoring = keptRestoring;
     }
     tabGroups.groups.splice(at, 1);
+    // The group's members become bare tabs in the segment's slot, keeping their order.
+    var memberIds = [];
+    var models = tabModels();
+    var modelIndex = {};
+    for (var mi = 0; mi < models.length; mi++) { modelIndex[models[mi].id] = mi; }
+    var assigned = [];
     for (var key in tabGroups.assignments) {
       if (Object.prototype.hasOwnProperty.call(tabGroups.assignments, key)
           && tabGroups.assignments[key] === groupId) {
-        delete tabGroups.assignments[key];
+        assigned.push(key);
       }
     }
+    assigned.sort(function (a, b) {
+      var ra = modelIndex[a] === undefined ? 1e9 : modelIndex[a];
+      var rb = modelIndex[b] === undefined ? 1e9 : modelIndex[b];
+      return ra - rb;
+    });
+    for (var ai = 0; ai < assigned.length; ai++) {
+      memberIds.push(tabToken(assigned[ai]));
+      delete tabGroups.assignments[assigned[ai]];
+    }
+    replaceLayoutToken(groupToken(groupId), memberIds);
     var collapsedAt = tabGroups.collapsed.indexOf(groupId);
     if (collapsedAt >= 0) { tabGroups.collapsed.splice(collapsedAt, 1); }
     persistTabGroups();
@@ -1006,52 +1157,192 @@ export const tabsClient = `
     return out;
   }
 
-  /** The ungrouped run's wrapper (present only when groups exist). */
-  function plainSegment() {
-    if (!tabsEl || !tabsEl.querySelectorAll) { return null; }
-    var nodes = tabsEl.querySelectorAll('.tab-group-plain');
-    if (nodes.length === 0) { return null; }
-    return { node: nodes[0], groupId: null };
-  }
-
-  /** The group segment under the pointer; gaps pick the nearest, far edges = ungrouped. */
-  function groupSegmentAt(x) {
-    var segments = groupSegments();
-    if (segments.length === 0) { return null; }
-    var best = null;
-    var bestDist = Infinity;
-    var minLeft = Infinity;
-    var maxRight = -Infinity;
-    for (var i = 0; i < segments.length; i++) {
-      var rect = segments[i].node.getBoundingClientRect
-        ? segments[i].node.getBoundingClientRect() : null;
-      if (!rect || !(rect.width > 0)) { continue; }
-      minLeft = Math.min(minLeft, rect.left);
-      maxRight = Math.max(maxRight, rect.left + rect.width);
-      if (x >= rect.left && x <= rect.left + rect.width) { return segments[i]; }
-      var dist = x < rect.left ? rect.left - x : x - (rect.left + rect.width);
-      if (dist < bestDist) { bestDist = dist; best = segments[i]; }
+  /** Element children of a container (works with the real DOM and the test stub). */
+  function elementChildren(container) {
+    var out = [];
+    if (!container) { return out; }
+    var nodes = container.childNodes || container.children || [];
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (node && (node.nodeType === undefined || node.nodeType === 1)) { out.push(node); }
     }
-    // Outside the whole run: that is the ungrouped "drop out of a group" area.
-    if (x < minLeft || x > maxRight) { return null; }
-    return best;
+    return out;
   }
 
-  /** Insertion index among a segment's visible tabs (source tab excluded). */
-  function segmentInsertIndex(segment, x, fromId) {
+  function nodeHasClass(node, cls) {
+    return !!node && (' ' + String(node.className || '') + ' ').indexOf(' ' + cls + ' ') >= 0;
+  }
+
+  /** Top-level layout slots in DOM order: group segments and bare (ungrouped) tabs. */
+  function layoutSlots() {
+    var slots = [];
+    var nodes = elementChildren(tabsEl);
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (nodeHasClass(node, 'tab-group') && node.getAttribute && node.getAttribute('data-group-id')) {
+        slots.push({ kind: 'group', id: node.getAttribute('data-group-id'), node: node });
+      } else if (nodeHasClass(node, 'tab')) {
+        var id = tabIdOfNode(node);
+        if (id) {
+          slots.push({
+            kind: node.getAttribute('data-draft-id') ? 'draft' : 'tab',
+            id: id, node: node,
+          });
+        }
+      }
+    }
+    return slots;
+  }
+
+  function rectOf(node) {
+    return node && node.getBoundingClientRect ? node.getBoundingClientRect() : null;
+  }
+
+  /** Slot insertion index from the pointer (slots passed when their midpoint is left of x). */
+  function slotIndexAt(x) {
+    var slots = layoutSlots();
+    var index = 0;
+    for (var i = 0; i < slots.length; i++) {
+      var rect = rectOf(slots[i].node);
+      if (!rect || !(rect.width > 0) || x > rect.left + rect.width / 2) { index += 1; }
+    }
+    return { index: index, slots: slots };
+  }
+
+  function slotBoundaryX(info) {
+    var slots = info.slots;
+    if (slots.length === 0) { return null; }
+    if (info.index < slots.length) {
+      var rect = rectOf(slots[info.index].node);
+      return rect ? rect.left : null;
+    }
+    var last = rectOf(slots[slots.length - 1].node);
+    return last ? last.left + last.width : null;
+  }
+
+  /** The group segment whose rect contains x (no nearest-gap guessing). */
+  function segmentContaining(x) {
+    var segments = groupSegments();
+    for (var i = 0; i < segments.length; i++) {
+      var rect = rectOf(segments[i].node);
+      if (rect && rect.width > 0 && x >= rect.left && x <= rect.left + rect.width) {
+        return segments[i];
+      }
+    }
+    return null;
+  }
+
+  function tabIdOfNode(node) {
+    return node.getAttribute('data-session-id')
+      || node.getAttribute('data-restore-id')
+      || node.getAttribute('data-draft-id');
+  }
+
+  /** Insertion index among a segment's visible tabs (source tab excluded).
+   *  Sessions ignore draft tabs: the session order has no drafts in it. */
+  function segmentInsertIndex(segment, x, fromId, includeDrafts) {
     if (!segment || !segment.node.querySelectorAll) { return 0; }
     var tabs = segment.node.querySelectorAll('.tab');
     var index = 0;
     for (var i = 0; i < tabs.length; i++) {
-      var id = tabs[i].getAttribute('data-session-id')
-        || tabs[i].getAttribute('data-restore-id')
-        || tabs[i].getAttribute('data-draft-id');
+      var id = tabIdOfNode(tabs[i]);
       if (!id || id === fromId) { continue; }
+      if (!includeDrafts && tabs[i].getAttribute('data-draft-id')) { continue; }
       var rect = tabs[i].getBoundingClientRect ? tabs[i].getBoundingClientRect() : null;
       if (!rect || !(rect.width > 0)) { continue; }
       if (x > rect.left + rect.width / 2) { index += 1; }
     }
     return index;
+  }
+
+  /** Boundary inside an expanded group segment for a member insertion index. */
+  function memberBoundaryX(segment, localIndex, fromId, includeDrafts) {
+    var tabs = segment && segment.node.querySelectorAll ? segment.node.querySelectorAll('.tab') : [];
+    var others = [];
+    for (var i = 0; i < tabs.length; i++) {
+      var id = tabIdOfNode(tabs[i]);
+      if (!id || id === fromId) { continue; }
+      if (!includeDrafts && tabs[i].getAttribute('data-draft-id')) { continue; }
+      others.push(tabs[i]);
+    }
+    if (others.length === 0) {
+      var segRect = rectOf(segment.node);
+      return segRect ? segRect.left : null;
+    }
+    var at = Math.max(0, Math.min(localIndex, others.length));
+    if (at < others.length) {
+      var rect = rectOf(others[at]);
+      return rect ? rect.left : null;
+    }
+    var last = rectOf(others[others.length - 1]);
+    return last ? last.left + last.width : null;
+  }
+
+  function ensureInsertEl() {
+    if (insertEl) { return insertEl; }
+    insertEl = NS.dom.el('div', 'tab-insert');
+    insertEl.hidden = true;
+    if (document.body && document.body.appendChild) { document.body.appendChild(insertEl); }
+    return insertEl;
+  }
+
+  /** One floating insertion line for the whole strip, positioned at a viewport x. */
+  function showInsertAt(boundaryX) {
+    var el = ensureInsertEl();
+    if (!el) { return; }
+    if (boundaryX === null || boundaryX === undefined) { el.hidden = true; return; }
+    var strip = rectOf(tabsEl);
+    if (!strip) { el.hidden = true; return; }
+    el.style.left = Math.round(boundaryX) + 'px';
+    el.style.top = Math.round(strip.top + 3) + 'px';
+    el.style.height = Math.max(8, Math.round(strip.height - 6)) + 'px';
+    el.hidden = false;
+  }
+
+  function hideInsert() {
+    if (insertEl) { insertEl.hidden = true; }
+  }
+
+  /** Where a dragged tab would land: inside a group, or a mixed layout slot. */
+  function resolveTabDrop(x) {
+    var isDraft = dragId ? kindOfTabId(dragId) === 'draft' : false;
+    var segment = segmentContaining(x);
+    if (segment) {
+      // [CUSTOM- 2026-12-03] Dropping over the group ICON means "before this segment"
+      // (line belongs on its left, per the user's report), not "join the group".
+      // A collapsed group is only a pill, so any point on it joins (appends to) the
+      // group instead — otherwise it could never receive a tab.
+      var pill = segment.node.querySelector ? segment.node.querySelector('.tab-group-pill') : null;
+      var pillRect = rectOf(pill);
+      var hasMembers = segment.node.querySelectorAll
+        ? segment.node.querySelectorAll('.tab').length > 0 : false;
+      var onPill = hasMembers && !isGroupCollapsed(segment.groupId)
+        && pillRect && pillRect.width > 0
+        && x >= pillRect.left && x <= pillRect.left + pillRect.width;
+      if (!onPill) {
+        var memberIndex = isGroupCollapsed(segment.groupId)
+          ? 1e9
+          : segmentInsertIndex(segment, x, dragId, isDraft);
+        return {
+          groupId: segment.groupId,
+          memberIndex: memberIndex,
+          segment: segment,
+          boundaryX: memberBoundaryX(segment, memberIndex, dragId, isDraft),
+        };
+      }
+    }
+    var info = slotIndexAt(x);
+    return {
+      groupId: null,
+      layoutIndex: info.index,
+      slots: info.slots,
+      boundaryX: slotBoundaryX(info),
+    };
+  }
+
+  function resolveGroupDrop(x) {
+    var info = slotIndexAt(x);
+    return { index: info.index, slots: info.slots, boundaryX: slotBoundaryX(info) };
   }
 
   function clearGroupFeedback() {
@@ -1087,52 +1378,22 @@ export const tabsClient = `
   function updateDragFeedback(x) {
     clearGroupFeedback();
     if (!dragId) { return; }
-    var segment = groupSegmentAt(x);
-    var targetGroupId = segment ? segment.groupId : null;
-    var sourceGroupId = groupOfTabId(dragId);
-    var isDraft = kindOfTabId(dragId) === 'draft';
-    if (isDraft && targetGroupId) { clearIndicator(); return; }
-    if (!isDraft && targetGroupId !== sourceGroupId) {
-      clearIndicator();
-      var highlight = segment && segment.node ? segment.node
-        : (plainSegment() ? plainSegment().node : null);
-      if (highlight) { highlight.className = String(highlight.className || '') + ' drop-target'; }
+    var drop = resolveTabDrop(x);
+    // Drafts have no stable session id: they cannot join a group.
+    if (drop.groupId && kindOfTabId(dragId) === 'draft') {
+      hideInsert();
       return;
     }
-    markBoundary(boundaryFor(x).index);
-  }
-
-  /** 落点指示线：第 index 个 tab 的左侧；index === n 时画在最后一个的右侧。 */
-  function markBoundary(index) {
-    var tabs = allTabNodes();
-    if (tabs.length === 0) { return; }
-    var side = index >= tabs.length ? 'after' : 'before';
-    var id = tabs[Math.min(index, tabs.length - 1)].id;
-    if (dropId === id && dropAt === side) { return; }
-    dropId = id;
-    dropAt = side;
-    for (var i = 0; i < tabs.length; i++) {
-      var cls = String(tabs[i].node.className || '').replace(/ drop-(before|after)/g, '');
-      if (tabs[i].id === id) { cls += ' drop-' + side; }
-      tabs[i].node.className = cls;
-    }
-  }
-
-  /** 只清指示线（指针离开条带用）；拖动本身还在 —— 松手前回来仍然能落。 */
-  function clearIndicator() {
-    dropId = null;
-    dropAt = null;
-    var tabs = allTabNodes();
-    for (var i = 0; i < tabs.length; i++) {
-      tabs[i].node.className = String(tabs[i].node.className || '').replace(/ drop-(before|after)/g, '');
+    showInsertAt(drop.boundaryX);
+    if (drop.groupId && drop.segment && groupOfTabId(dragId) !== drop.groupId) {
+      drop.segment.node.className = String(drop.segment.node.className || '') + ' drop-target';
     }
   }
 
   function endDrag() {
     dragId = null;
     dragGroupId = null;
-    dropId = null;
-    dropAt = null;
+    hideInsert();
     var tabs = allTabNodes();
     for (var i = 0; i < tabs.length; i++) {
       tabs[i].node.className = String(tabs[i].node.className || '').replace(/ (dragging|drop-before|drop-after)/g, '');
@@ -1145,99 +1406,132 @@ export const tabsClient = `
     if (at >= 0) { list.splice(at, 1); }
   }
 
-  /**
-   * [CUSTOM- 2026-12-03] Cross-group move: dropping on a group changes ownership and
-   * position in one step; dropping outside every group returns the tab to ungrouped.
-   * The stored order is rebuilt group-contiguous (ungrouped first, then group order),
-   * which is exactly what the strip renders.
-   */
-  function dropTabIntoGroup(fromId, targetGroupId, localIndex) {
-    if (targetGroupId && !groupById(targetGroupId)) { targetGroupId = null; }
+  /** Join a group at a member index: assignment + tabOrder (group member order). */
+  function dropTabIntoGroupAt(fromId, groupId, memberIndex) {
+    tabGroups.assignments[fromId] = groupId;
+    removeLayoutToken(tabToken(fromId));
+    var collapsedAt = tabGroups.collapsed.indexOf(groupId);
+    if (collapsedAt >= 0) { tabGroups.collapsed.splice(collapsedAt, 1); }
+
     var models = tabModels();
-    var ungrouped = [];
-    var byGroup = {};
+    var order = [];
     var i;
-    for (i = 0; i < tabGroups.groups.length; i++) { byGroup[tabGroups.groups[i].id] = []; }
+    for (i = 0; i < models.length; i++) {
+      if (models[i].kind !== 'draft' && models[i].id !== fromId) { order.push(models[i].id); }
+    }
+    var members = [];
+    for (i = 0; i < order.length; i++) {
+      if (groupOfTabId(order[i]) === groupId) { members.push(order[i]); }
+    }
+    var at = Math.max(0, Math.min(memberIndex, members.length));
+    if (members.length > 0 && at < members.length) {
+      var anchor = members[at];
+      var pos = order.indexOf(anchor);
+      if (pos >= 0) { order.splice(pos, 0, fromId); } else { order.push(fromId); }
+    } else if (members.length > 0) {
+      var last = members[members.length - 1];
+      var lastPos = order.indexOf(last);
+      if (lastPos >= 0) { order.splice(lastPos + 1, 0, fromId); } else { order.push(fromId); }
+    } else {
+      order.push(fromId);
+    }
+    tabOrder = order;
+    NS.bridge.post({ type: 'setUiPref', tabOrder: order, tabGroups: groupsSnapshot() });
+    renderTabs();
+  }
+
+  /** Expand a layout token list into the session order (group segments expand in place). */
+  function sessionOrderFromLayout(tokens) {
+    var membersByGroup = {};
+    var i;
+    for (i = 0; i < tabGroups.groups.length; i++) { membersByGroup[tabGroups.groups[i].id] = []; }
+    var models = tabModels();
     for (i = 0; i < models.length; i++) {
       if (models[i].kind === 'draft') { continue; }
-      var id = models[i].id;
-      var groupId = groupOfTabId(id);
-      if (groupId && byGroup[groupId]) { byGroup[groupId].push(id); }
-      else { ungrouped.push(id); }
+      var gid = groupOfTabId(models[i].id);
+      if (gid && membersByGroup[gid]) { membersByGroup[gid].push(models[i].id); }
     }
-    // The order the strip renders BEFORE this drop: ungrouped first, then group order.
-    var beforeVisual = ungrouped.slice();
-    for (i = 0; i < tabGroups.groups.length; i++) {
-      beforeVisual = beforeVisual.concat(byGroup[tabGroups.groups[i].id] || []);
+    var order = [];
+    for (i = 0; i < tokens.length; i++) {
+      var token = tokens[i];
+      if (token.indexOf('group:') === 0) {
+        order = order.concat(membersByGroup[token.slice(6)] || []);
+      } else if (token.indexOf('tab:') === 0) {
+        order.push(token.slice(4));
+      }
     }
-    removeFromList(ungrouped, fromId);
-    for (var key in byGroup) {
-      if (Object.prototype.hasOwnProperty.call(byGroup, key)) { removeFromList(byGroup[key], fromId); }
-    }
-    var target = targetGroupId ? byGroup[targetGroupId] : ungrouped;
-    var at = Math.max(0, Math.min(localIndex, target.length));
-    target.splice(at, 0, fromId);
+    return order;
+  }
 
-    var next = ungrouped.slice();
-    for (i = 0; i < tabGroups.groups.length; i++) {
-      next = next.concat(byGroup[tabGroups.groups[i].id] || []);
+  /** Leave groups: place a bare tab token at the mixed layout slot the pointer chose. */
+  function dropTabToLayout(fromId, drop) {
+    var wasAssigned = !!tabGroups.assignments[fromId];
+    var beforeLayout = (tabGroups.layout || []).slice();
+    delete tabGroups.assignments[fromId];
+    var tokens = [];
+    var tokenIndex = 0;
+    var slots = drop.slots || [];
+    for (var i = 0; i < slots.length; i++) {
+      var slot = slots[i];
+      if (slot.kind === 'draft') { continue; }
+      if (i < drop.layoutIndex) { tokenIndex += 1; }
+      tokens.push(slot.kind === 'group' ? groupToken(slot.id) : tabToken(slot.id));
     }
+    var existing = tokens.indexOf(tabToken(fromId));
+    var insertAt = tokenIndex;
+    if (existing >= 0) {
+      tokens.splice(existing, 1);
+      if (existing < insertAt) { insertAt -= 1; }
+    }
+    insertAt = Math.max(0, Math.min(insertAt, tokens.length));
+    tokens.splice(insertAt, 0, tabToken(fromId));
+    tabGroups.layout = tokens;
 
-    var previousGroup = groupOfTabId(fromId);
-    var changed = previousGroup !== targetGroupId || beforeVisual.length !== next.length;
-    for (i = 0; i < next.length && !changed; i++) {
-      if (beforeVisual[i] !== next[i]) { changed = true; }
+    var nextOrder = sessionOrderFromLayout(tokens);
+    var changed = wasAssigned || beforeLayout.length !== tokens.length;
+    for (var l = 0; l < tokens.length && !changed; l++) {
+      if (beforeLayout[l] !== tokens[l]) { changed = true; }
     }
-    if (targetGroupId) {
-      tabGroups.assignments[fromId] = targetGroupId;
-      var collapsedAt = tabGroups.collapsed.indexOf(targetGroupId);
-      if (collapsedAt >= 0) { tabGroups.collapsed.splice(collapsedAt, 1); changed = true; }
-    } else {
-      delete tabGroups.assignments[fromId];
+    if (!changed) {
+      var beforeOrder = [];
+      var models = tabModels();
+      for (var m = 0; m < models.length; m++) {
+        if (models[m].kind !== 'draft') { beforeOrder.push(models[m].id); }
+      }
+      changed = beforeOrder.length !== nextOrder.length;
+      for (var c = 0; c < nextOrder.length && !changed; c++) {
+        if (beforeOrder[c] !== nextOrder[c]) { changed = true; }
+      }
     }
     if (!changed) { renderTabs(); return; }
-    tabOrder = next;
-    // 一次提交同时写顺序与归属：宿主分两条处理会留下"只换组/只换位"的中间态。
-    NS.bridge.post({ type: 'setUiPref', tabOrder: next, tabGroups: groupsSnapshot() });
+    tabOrder = nextOrder;
+    NS.bridge.post({ type: 'setUiPref', tabOrder: nextOrder, tabGroups: groupsSnapshot() });
     renderTabs();
   }
 
   function dropOn(x) {
     var fromId = dragId;
     var fromKind = fromId ? kindOfTabId(fromId) : null;
+    var drop = fromId ? resolveTabDrop(x) : null;
     var boundary = boundaryFor(x);
-    var segment = groupSegmentAt(x);
-    var targetGroupId = segment ? segment.groupId : null;
     endDrag();
     // 诊断常驻（本仓库的既有风格，见 scroll# / markdownRendered）：真机若仍"松手复位"，
     // 这一行与 dragStart 那一行合起来就能区分三种断法 —— dragstart 没跑 / drop 没到 /
     // 落了但顺序被别的东西覆盖（那就看日志里这条之后的 uiPrefs 回话）。
-    console.warn('[vac] tabdrag drop from=' + String(fromId) + ' to=' + boundary.index
-      + ' group=' + String(targetGroupId) + ' order=' + boundary.ids.join(','));
-    if (!fromId) { return; }
+    console.warn('[vac] tabdrag drop from=' + String(fromId) + ' group=' + String(drop ? drop.groupId : null)
+      + ' order=' + boundary.ids.join(','));
+    if (!fromId || !drop) { return; }
     if (fromKind === 'draft') {
-      // Drafts have no stable session id: they stay in the ungrouped run.
-      if (targetGroupId) { return; }
+      // Drafts have no stable session id: they stay outside groups.
+      if (drop.groupId) { return; }
       dropDraftAt(fromId, boundary.index, boundary.ids);
       return;
     }
-    var localSegment = segment || (targetGroupId ? null : plainSegment());
-    // Dropping on a collapsed group has no visible members to aim between: append.
-    var localIndex;
-    if (targetGroupId && isGroupCollapsed(targetGroupId)) {
-      localIndex = 1e9;
-    } else if (localSegment) {
-      localIndex = segmentInsertIndex(localSegment, x, fromId);
-    } else {
-      // No DOM segment to measure (flat strip, or an empty ungrouped run): count the
-      // target's visible members before the boundary instead.
-      localIndex = 0;
-      for (var bi = 0; bi < boundary.index; bi++) {
-        if (boundary.ids[bi] === fromId || kindOfTabId(boundary.ids[bi]) === 'draft') { continue; }
-        if (groupOfTabId(boundary.ids[bi]) === targetGroupId) { localIndex += 1; }
-      }
+    if (drop.groupId) {
+      dropTabIntoGroupAt(fromId, drop.groupId, drop.memberIndex);
+      return;
     }
-    dropTabIntoGroup(fromId, targetGroupId, localIndex);
+    dropTabToLayout(fromId, drop);
   }
 
   /**
@@ -1367,57 +1661,66 @@ export const tabsClient = `
     next.splice(insertAt, 0, sessionId);
 
     tabOrder = next;
+    // [CUSTOM- 2026-12-03] The draft's visual slot in the mixed layout becomes the
+    // new session's slot. Without this the session would fall back to the layout end.
+    var slots = layoutSlots();
+    var tokenIndex = 0;
+    var foundDraft = false;
+    for (var si = 0; si < slots.length; si++) {
+      if (slots[si].kind === 'draft' && slots[si].id === draftId) { foundDraft = true; break; }
+      if (slots[si].kind !== 'draft') { tokenIndex += 1; }
+    }
+    if (foundDraft) {
+      ensureLayout(models);
+      var layoutToken = tabToken(sessionId);
+      if (tabGroups.layout.indexOf(layoutToken) < 0) {
+        tabGroups.layout.splice(Math.min(tokenIndex, tabGroups.layout.length), 0, layoutToken);
+      }
+    }
     // 先落盘再重渲染（与 dropOn 同一条规矩）：即使这一帧渲染失败，顺序也已经交上去了。
-    NS.bridge.post({ type: 'setUiPref', tabOrder: next });
+    NS.bridge.post({ type: 'setUiPref', tabOrder: next, tabGroups: groupsSnapshot() });
     return true;
   }
 
-  /** [CUSTOM- 2026-12-03] Group reorder drop feedback: a vertical line on the segment. */
+  /** [CUSTOM- 2026-12-03] Group reorder feedback: the same floating insertion line. */
   function markGroupDrop(x) {
-    var segments = groupSegments().filter(function (segment) { return !!segment.groupId; });
-    if (segments.length === 0) { return; }
     clearGroupFeedback();
-    var index = 0;
-    for (var i = 0; i < segments.length; i++) {
-      var rect = segments[i].node.getBoundingClientRect
-        ? segments[i].node.getBoundingClientRect() : null;
-      if (rect && rect.width > 0 && x > rect.left + rect.width / 2) { index += 1; }
-    }
-    var side = index >= segments.length ? 'after' : 'before';
-    var target = segments[Math.min(index, segments.length - 1)];
-    target.node.className = String(target.node.className || '') + ' drop-' + side;
+    var info = resolveGroupDrop(x);
+    showInsertAt(info.boundaryX);
   }
 
   function dropGroupOn(x) {
     var fromId = dragGroupId;
-    var segments = groupSegments().filter(function (segment) { return !!segment.groupId; });
-    var ids = [];
-    var index = 0;
-    for (var i = 0; i < segments.length; i++) {
-      var rect = segments[i].node.getBoundingClientRect
-        ? segments[i].node.getBoundingClientRect() : null;
-      if (rect && rect.width > 0 && x > rect.left + rect.width / 2) { index += 1; }
-      ids.push(segments[i].groupId);
-    }
+    var info = resolveGroupDrop(x);
+    var before = (tabGroups.layout || []).slice();
     endDrag();
     if (!fromId) { return; }
-    var fromAt = ids.indexOf(fromId);
-    if (fromAt < 0) { return; }
-    ids.splice(fromAt, 1);
-    var to = fromAt < index ? index - 1 : index;
-    if (to < 0) { to = 0; }
-    if (to > ids.length) { to = ids.length; }
-    ids.splice(to, 0, fromId);
-    var before = [];
-    for (var b = 0; b < tabGroups.groups.length; b++) { before.push(tabGroups.groups[b].id); }
-    var same = before.length === ids.length;
-    for (var s = 0; s < ids.length && same; s++) { if (before[s] !== ids[s]) { same = false; } }
-    if (same) { return; }
+    var tokens = [];
+    var count = 0;
+    for (var i = 0; i < info.slots.length; i++) {
+      var slot = info.slots[i];
+      if (slot.kind === 'draft') { continue; }
+      if (slot.kind === 'group' && slot.id === fromId) { continue; }
+      tokens.push(slot.kind === 'group' ? groupToken(slot.id) : tabToken(slot.id));
+      if (i < info.index) { count += 1; }
+    }
+    var at = Math.max(0, Math.min(count, tokens.length));
+    tokens.splice(at, 0, groupToken(fromId));
+    tabGroups.layout = tokens;
+    // Keep the groups array order aligned with the segment order.
     var byId = {};
     for (var g = 0; g < tabGroups.groups.length; g++) { byId[tabGroups.groups[g].id] = tabGroups.groups[g]; }
-    var next = [];
-    for (var n = 0; n < ids.length; n++) { if (byId[ids[n]]) { next.push(byId[ids[n]]); } }
-    tabGroups.groups = next;
+    var ordered = [];
+    for (var t = 0; t < tokens.length; t++) {
+      if (tokens[t].indexOf('group:') === 0) {
+        var id = tokens[t].slice(6);
+        if (byId[id]) { ordered.push(byId[id]); }
+      }
+    }
+    if (ordered.length === tabGroups.groups.length) { tabGroups.groups = ordered; }
+    var same = before.length === tokens.length;
+    for (var s = 0; s < tokens.length && same; s++) { if (before[s] !== tokens[s]) { same = false; } }
+    if (same) { renderTabs(); return; }
     persistTabGroups();
     renderTabs();
   }
@@ -1450,7 +1753,7 @@ export const tabsClient = `
       if (!dragId && !dragGroupId) { return; }
       var to = event.relatedTarget;
       if (to && stripEl.contains && stripEl.contains(to)) { return; }
-      clearIndicator();
+      hideInsert();
       clearGroupFeedback();
     });
   }
@@ -1479,49 +1782,68 @@ export const tabsClient = `
     hideTip();
     NS.dom.clear(tabsEl);
     var models = tabModels();
-    var visibleIds = visibleModelIds(models);
-    var visible = [];
-    for (var v = 0; v < models.length; v++) {
-      if (visibleIds[models[v].id]) { visible.push(models[v]); }
-    }
-    // Roving tabindex: exactly ONE tab in the tab order across both kinds (the
-    // standard tablist pattern, and arrow keys move between them) so Tab does
-    // not stop once per session on the way to the composer.
-    var activeSeen = false;
-    for (var i = 0; i < visible.length; i++) { if (isActiveModel(visible[i])) { activeSeen = true; break; } }
-    var visibleIndex = {};
-    for (var vi = 0; vi < visible.length; vi++) { visibleIndex[visible[vi].id] = vi; }
-
     // [CUSTOM- 2026-12-03] Restore prompt is up: do not show group icons until the
     // user chooses. Restore brings the groups back with the tabs; New session
     // discards them (boot calls setGroupsSuspended / discardGroups).
     if (groupsSuspended) {
-      for (var fi = 0; fi < visible.length; fi++) {
-        tabsEl.appendChild(buildTabNode(visible[fi], visibleIndex[visible[fi].id], activeSeen));
+      var flat = [];
+      for (var fv = 0; fv < models.length; fv++) {
+        if (isModelVisible(models[fv]) || models[fv].kind === 'draft') { flat.push(models[fv]); }
+      }
+      var flatSeen = false;
+      for (var fa = 0; fa < flat.length; fa++) { if (isActiveModel(flat[fa])) { flatSeen = true; break; } }
+      for (var fi = 0; fi < flat.length; fi++) {
+        tabsEl.appendChild(buildTabNode(flat[fi], fi, flatSeen));
       }
       updateDensity();
       return;
     }
 
-    // [CUSTOM- 2026-12-03] 群组模式：先渲染未分组（草稿永远在这里），再按 groups
-    // 的创建顺序渲染分组段。空组仍保留一个组图标（没有独立的分组管理器，删掉图标就
-    // 再也删不掉这个组了）。
-    var parts = groupPartition(models);
-    if (parts.ungrouped.length > 0) {
-      // No groups = keep the original flat strip (one wrapper less, and the DOM shape
-      // existing tests/behaviour rely on); with groups, ungrouped tabs get their own run.
-      var plain = tabGroups.groups.length === 0
-        ? tabsEl : NS.dom.el('div', 'tab-group tab-group-plain');
-      for (var ui = 0; ui < parts.ungrouped.length; ui++) {
-        var um = parts.ungrouped[ui];
-        if (visibleIds[um.id]) { plain.appendChild(buildTabNode(um, visibleIndex[um.id], activeSeen)); }
-      }
-      if (plain !== tabsEl) { tabsEl.appendChild(plain); }
+    // Panel members by group, in model order; the segment renders them as one run.
+    var membersByGroup = {};
+    var gi;
+    for (gi = 0; gi < tabGroups.groups.length; gi++) { membersByGroup[tabGroups.groups[gi].id] = []; }
+    for (var mi = 0; mi < models.length; mi++) {
+      if (models[mi].kind === 'draft') { continue; }
+      var memberGroup = groupOfTabId(models[mi].id);
+      if (memberGroup && membersByGroup[memberGroup]) { membersByGroup[memberGroup].push(models[mi]); }
     }
-    for (var gi = 0; gi < tabGroups.groups.length; gi++) {
-      var group = tabGroups.groups[gi];
+
+    var items = layoutItems(models);
+    // Roving tabindex: exactly ONE tab in the tab order across both kinds (the
+    // standard tablist pattern, and arrow keys move between them) so Tab does
+    // not stop once per session on the way to the composer.
+    var visible = [];
+    for (var ii = 0; ii < items.length; ii++) {
+      if (items[ii].kind === 'tab') {
+        visible.push(items[ii].model);
+      } else {
+        var segGroup = items[ii].group;
+        if (!isGroupCollapsed(segGroup.id)) {
+          var segMembers = membersByGroup[segGroup.id] || [];
+          for (var sm = 0; sm < segMembers.length; sm++) { visible.push(segMembers[sm]); }
+        }
+      }
+    }
+    var activeSeen = false;
+    for (var i = 0; i < visible.length; i++) { if (isActiveModel(visible[i])) { activeSeen = true; break; } }
+    var visibleIndex = {};
+    for (var vi = 0; vi < visible.length; vi++) { visibleIndex[visible[vi].id] = vi; }
+
+    // [CUSTOM- 2026-12-03] Layout order interleaves bare ungrouped tabs and group
+    // segments (so a group can sit between two ungrouped tabs). Empty groups keep their
+    // pill: without a separate manager, the pill is the only way to rename/delete them.
+    for (var itemIndex = 0; itemIndex < items.length; itemIndex++) {
+      var item = items[itemIndex];
+      if (item.kind === 'tab') {
+        if (visibleIndex[item.model.id] !== undefined) {
+          tabsEl.appendChild(buildTabNode(item.model, visibleIndex[item.model.id], activeSeen));
+        }
+        continue;
+      }
+      var group = item.group;
       var collapsed = isGroupCollapsed(group.id);
-      var members = parts.byGroup[group.id] || [];
+      var members = membersByGroup[group.id] || [];
       var segment = NS.dom.el('div', 'tab-group' + (collapsed ? ' collapsed' : ''));
       segment.setAttribute('data-group-id', group.id);
       if (segment.style && segment.style.setProperty) {
@@ -1563,10 +1885,9 @@ export const tabsClient = `
       pill.addEventListener('dragend', function () { endDrag(); });
       segment.appendChild(pill);
       if (!collapsed) {
-        for (var mi = 0; mi < members.length; mi++) {
-          var member = members[mi];
-          if (visibleIds[member.id]) {
-            segment.appendChild(buildTabNode(member, visibleIndex[member.id], activeSeen));
+        for (var mg = 0; mg < members.length; mg++) {
+          if (visibleIndex[members[mg].id] !== undefined) {
+            segment.appendChild(buildTabNode(members[mg], visibleIndex[members[mg].id], activeSeen));
           }
         }
       }
@@ -2308,7 +2629,7 @@ export const tabsClient = `
       renderTabs();
     },
     discardGroups: function () {
-      tabGroups = { groups: [], assignments: {}, collapsed: [] };
+      tabGroups = { groups: [], assignments: {}, collapsed: [], layout: [] };
       groupsSuspended = false;
       persistTabGroups();
       renderTabs();

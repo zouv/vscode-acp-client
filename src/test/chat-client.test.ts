@@ -1419,8 +1419,14 @@ suite('chat client logic: tab strip (stub DOM)', () => {
     strip.dispatch('drop', event);
   }
 
+  /** The floating insertion line (one element per document). */
+  function insertLine(doc: any): StubNode {
+    const nodes = doc.body.querySelectorAll('.tab-insert');
+    return nodes[nodes.length - 1];
+  }
+
   test('dragging a tab to the left half of another inserts it in front, and saves the order (198)', () => {
-    const { NS, els } = tabStrip();
+    const { NS, els, doc } = tabStrip();
     const posted: Array<Record<string, unknown>> = [];
     NS.bridge.post = (message: Record<string, unknown>) => { posted.push(message); };
     NS.tabs.setSessions([summary('s1'), summary('s2'), summary('s3')]);
@@ -1436,14 +1442,14 @@ suite('chat client logic: tab strip (stub DOM)', () => {
 
     // 指针落在第一个 tab 的左半边 ⇒ 插到它前面。
     dragOver(els.tabStrip, box.mids[0] - 10);
-    assert.ok(String(tabs[0].className).includes('drop-before'), 'the landing side is drawn');
+    assert.strictEqual(insertLine(doc).hidden, false, 'the landing side is drawn');
     dropAt(els.tabStrip, box.mids[0] - 10);
 
     assert.deepStrictEqual(orderOf(els), ['s2', 's1', 's3'], 'moved in front of the target');
     const saved = posted.filter(m => m.type === 'setUiPref');
     assert.strictEqual(saved.length, 1, 'exactly one write per drop');
     assert.deepStrictEqual(saved[0].tabOrder, ['s2', 's1', 's3'], 'and it carries the whole order');
-    assert.ok(!String(tabs[0].className).includes('drop-'), 'no leftover landing mark');
+    assert.strictEqual(insertLine(doc).hidden, true, 'no leftover landing line');
     assert.ok(!String(tabs[1].className).includes('dragging'), 'no leftover drag state');
   });
 
@@ -1496,15 +1502,15 @@ suite('chat client logic: tab strip (stub DOM)', () => {
   });
 
   test('dropping into the gap between two tabs still lands (201)', () => {
-    const { NS, els } = tabStrip();
+    const { NS, els, doc } = tabStrip();
     NS.tabs.setSessions([summary('s1'), summary('s2'), summary('s3')]);
     const tabs = els.tabs.querySelectorAll('.tab');
     const box = layOut(tabs);
 
     tabs[2].dispatch('dragstart', { target: tabs[2], preventDefault: () => {}, dataTransfer: { setData: () => {} } });
     dragOver(els.tabStrip, box.gap);
-    // 缝隙落在第一个与第二个之间 ⇒ 指示线画在第二个的左侧，草稿之外的标记一个都不许有。
-    assert.ok(String(tabs[1].className).includes('drop-before'), 'the gap belongs to the next tab');
+    // 缝隙落在第一个与第二个之间 ⇒ 插入线可用（位置见 §2.1 的分组用例）。
+    assert.strictEqual(insertLine(doc).hidden, false, 'the gap belongs to the next tab');
     dropAt(els.tabStrip, box.gap);
     assert.deepStrictEqual(orderOf(els), ['s1', 's3', 's2']);
   });
@@ -1512,7 +1518,7 @@ suite('chat client logic: tab strip (stub DOM)', () => {
   // [CUSTOM- 2026-11-12：草稿现在也是落点（它可拖、也可被别的 tab 插到前后）。
   // 拖到条带最右侧仍然等于"会话排到最后一个会话之后"，草稿自身不被带动。
   test('a draft tab is a landing mark now, and dropping past it keeps it last (201)', () => {
-    const { NS, els } = tabStrip();
+    const { NS, els, doc } = tabStrip();
     NS.tabs.setSessions([summary('s1'), summary('s2')]);
     NS.tabs.setDrafts([{ draftId: 'd1' }], 'd1');
     const tabs = els.tabs.querySelectorAll('.tab');
@@ -1522,7 +1528,7 @@ suite('chat client logic: tab strip (stub DOM)', () => {
 
     tabs[0].dispatch('dragstart', { target: tabs[0], preventDefault: () => {}, dataTransfer: { setData: () => {} } });
     dragOver(els.tabStrip, 10000);
-    assert.ok(String(draftTab.className).includes('drop-after'), 'the draft is the last tab, so the mark lands on it');
+    assert.strictEqual(insertLine(doc).hidden, false, 'the insertion line follows the pointer past the draft');
     dropAt(els.tabStrip, 10000);
     assert.deepStrictEqual(orderOf(els).slice(0, 2), ['s2', 's1'], 'and the drop means "after the last session"');
   });
@@ -1569,17 +1575,17 @@ suite('chat client logic: tab strip (stub DOM)', () => {
   });
 
   test('leaving the strip clears the line but keeps the drag alive (201)', () => {
-    const { NS, els } = tabStrip();
+    const { NS, els, doc } = tabStrip();
     NS.tabs.setSessions([summary('s1'), summary('s2')]);
     const tabs = els.tabs.querySelectorAll('.tab');
     const box = layOut(tabs);
 
     tabs[1].dispatch('dragstart', { target: tabs[1], preventDefault: () => {}, dataTransfer: { setData: () => {} } });
     dragOver(els.tabStrip, box.mids[0] - 10);
-    assert.ok(String(tabs[0].className).includes('drop-before'));
+    assert.strictEqual(insertLine(doc).hidden, false);
 
     els.tabStrip.dispatch('dragleave', { relatedTarget: null });
-    assert.ok(!String(tabs[0].className).includes('drop-'), 'the line goes away with the pointer');
+    assert.strictEqual(insertLine(doc).hidden, true, 'the line goes away with the pointer');
     // 指示线是"此刻落在哪"的提示，不是拖动本身：回来还能落。
     dropAt(els.tabStrip, box.mids[0] - 10);
     assert.deepStrictEqual(orderOf(els), ['s2', 's1']);
@@ -1690,7 +1696,7 @@ suite('chat client logic: tab strip (stub DOM)', () => {
   });
 
   test('a tab can be dragged into another group and back out to ungrouped', () => {
-    const { NS, els } = tabStrip();
+    const { NS, els, doc } = tabStrip();
     const posted: Array<Record<string, unknown>> = [];
     NS.bridge.post = (message: Record<string, unknown>) => { posted.push(message); };
     NS.tabs.setSessions([summary('s1'), summary('s2'), summary('s3')]);
@@ -1703,9 +1709,7 @@ suite('chat client logic: tab strip (stub DOM)', () => {
     });
     const layout = () => {
       const segments = els.tabs.querySelectorAll('.tab-group');
-      const plain = segments.find(s => !s.getAttribute('data-group-id'))!;
       const group = segments.find(s => s.getAttribute('data-group-id') === 'g1')!;
-      plain.rectLeft = 100; plain.rectWidth = 120;
       group.rectLeft = 240; group.rectWidth = 120;
       const tabs = els.tabs.querySelectorAll('.tab');
       for (let i = 0; i < tabs.length; i++) {
@@ -1718,6 +1722,12 @@ suite('chat client logic: tab strip (stub DOM)', () => {
     const s2 = view.tabs.find(t => t.getAttribute('data-session-id') === 's2')!;
     s2.dispatch('dragstart', { target: s2, preventDefault: () => {}, dataTransfer: { setData: () => {} } });
     dragOver(els.tabStrip, 260);
+    const targetSegment = els.tabs.querySelectorAll('.tab-group')
+      .find(s => s.getAttribute('data-group-id') === 'g1')!;
+    assert.ok(String(targetSegment.className).includes('drop-target'),
+      'the target group is highlighted as a whole');
+    assert.strictEqual(insertLine(doc).hidden, false,
+      'and the insertion line is shown inside the target group');
     dropAt(els.tabStrip, 260);
     let saved = posted.filter(m => m.type === 'setUiPref').pop() as {
       tabOrder: string[]; tabGroups: { assignments: Record<string, string> };
@@ -1729,6 +1739,8 @@ suite('chat client logic: tab strip (stub DOM)', () => {
     const s1 = view.tabs.find(t => t.getAttribute('data-session-id') === 's1')!;
     s1.dispatch('dragstart', { target: s1, preventDefault: () => {}, dataTransfer: { setData: () => {} } });
     dragOver(els.tabStrip, 500);
+    assert.strictEqual(insertLine(doc).hidden, false,
+      'dragging out of a group shows an insertion line in the ungrouped run');
     dropAt(els.tabStrip, 500);
     saved = posted.filter(m => m.type === 'setUiPref').pop() as typeof saved;
     assert.strictEqual(saved.tabGroups.assignments.s1, undefined, 'dropped outside → back to ungrouped');
@@ -1767,6 +1779,118 @@ suite('chat client logic: tab strip (stub DOM)', () => {
       'the dragged group moves to the pointer slot');
     segments = els.tabs.querySelectorAll('.tab-group').filter(s => s.getAttribute('data-group-id'));
     assert.strictEqual(segments[0].getAttribute('data-group-id'), 'g2');
+  });
+
+  // [CUSTOM- 2026-12-03 用户报：未分组页签拖不进两个分组之间；分组图标也拖不到
+  // 两个未分组页签中间。混合 layout 顺序让这两种落点都成立。
+  test('an ungrouped tab can land between two group segments', () => {
+    const { NS, els } = tabStrip();
+    const posted: Array<Record<string, unknown>> = [];
+    NS.bridge.post = (message: Record<string, unknown>) => { posted.push(message); };
+    NS.tabs.setSessions([summary('s1'), summary('s2'), summary('s3')]);
+    NS.tabs.applyPrefs({
+      tabGroups: {
+        groups: [
+          { id: 'g1', name: 'One', color: 'blue' },
+          { id: 'g2', name: 'Two', color: 'red' },
+        ],
+        assignments: { s1: 'g1', s3: 'g2' },
+        collapsed: [],
+      },
+    });
+    const tabs = els.tabs.querySelectorAll('.tab');
+    const s2 = tabs.find(t => t.getAttribute('data-session-id') === 's2')!;
+    s2.rectLeft = 100; s2.rectWidth = 40;
+    const segments = els.tabs.querySelectorAll('.tab-group');
+    const g1 = segments.find(s => s.getAttribute('data-group-id') === 'g1')!;
+    const g2 = segments.find(s => s.getAttribute('data-group-id') === 'g2')!;
+    g1.rectLeft = 200; g1.rectWidth = 80;
+    g2.rectLeft = 320; g2.rectWidth = 80;
+    for (const tab of tabs) {
+      if (tab === s2) { continue; }
+      tab.rectLeft = 230; tab.rectWidth = 30;
+    }
+
+    s2.dispatch('dragstart', { target: s2, preventDefault: () => {}, dataTransfer: { setData: () => {} } });
+    dragOver(els.tabStrip, 300); // the gap between g1 and g2
+    dropAt(els.tabStrip, 300);
+
+    const saved = posted.filter(m => m.type === 'setUiPref').pop() as {
+      tabOrder: string[]; tabGroups: { layout: string[]; assignments: Record<string, string> };
+    };
+    assert.strictEqual(saved.tabGroups.assignments.s2, undefined, 'still ungrouped');
+    assert.deepStrictEqual(saved.tabGroups.layout,
+      ['group:g1', 'tab:s2', 'group:g2'], 'the bare tab sits between the two segments');
+    assert.deepStrictEqual(saved.tabOrder, ['s1', 's2', 's3']);
+  });
+
+  test('a group segment can be dragged between two ungrouped tabs', () => {
+    const { NS, els } = tabStrip();
+    const posted: Array<Record<string, unknown>> = [];
+    NS.bridge.post = (message: Record<string, unknown>) => { posted.push(message); };
+    NS.tabs.setSessions([summary('s1'), summary('s2'), summary('s3')]);
+    NS.tabs.applyPrefs({
+      tabGroups: {
+        groups: [{ id: 'g1', name: 'Core', color: 'blue' }],
+        assignments: { s3: 'g1' },
+        collapsed: [],
+      },
+    });
+    const tabs = els.tabs.querySelectorAll('.tab');
+    const s1 = tabs.find(t => t.getAttribute('data-session-id') === 's1')!;
+    const s2 = tabs.find(t => t.getAttribute('data-session-id') === 's2')!;
+    s1.rectLeft = 100; s1.rectWidth = 40;
+    s2.rectLeft = 200; s2.rectWidth = 40;
+    const segment = els.tabs.querySelectorAll('.tab-group')
+      .find(s => s.getAttribute('data-group-id') === 'g1')!;
+    segment.rectLeft = 300; segment.rectWidth = 80;
+    const pill = segment.querySelector('[data-group-pill]')!;
+    pill.rectLeft = 300; pill.rectWidth = 30;
+
+    pill.dispatch('dragstart', {
+      target: pill, preventDefault: () => {}, stopPropagation: () => {},
+      dataTransfer: { setData: () => {} },
+    });
+    dragOver(els.tabStrip, 160); // between s1 and s2
+    dropAt(els.tabStrip, 160);
+
+    const saved = posted.filter(m => m.type === 'setUiPref').pop() as {
+      tabGroups: { layout: string[] };
+    };
+    assert.deepStrictEqual(saved.tabGroups.layout,
+      ['tab:s1', 'group:g1', 'tab:s2'], 'the group segment moved between the bare tabs');
+    const segments = els.tabs.querySelectorAll('.tab-group');
+    assert.strictEqual(segments[0].getAttribute('data-group-id'), 'g1');
+    const order = els.tabs.childNodes.map(n =>
+      n.getAttribute('data-session-id') || n.getAttribute('data-group-id') || '').filter(Boolean);
+    assert.deepStrictEqual(order.slice(0, 3), ['s1', 'g1', 's2']);
+  });
+
+  test('dragging over a group icon puts the insertion line on its left', () => {
+    const { NS, els, doc } = tabStrip();
+    NS.tabs.setSessions([summary('s1'), summary('s2')]);
+    NS.tabs.applyPrefs({
+      tabGroups: {
+        groups: [{ id: 'g1', name: 'Core', color: 'blue' }],
+        assignments: { s2: 'g1' },
+        collapsed: [],
+      },
+    });
+    const tabs = els.tabs.querySelectorAll('.tab');
+    const s1 = tabs.find(t => t.getAttribute('data-session-id') === 's1')!;
+    s1.rectLeft = 100; s1.rectWidth = 40;
+    const segment = els.tabs.querySelectorAll('.tab-group')
+      .find(s => s.getAttribute('data-group-id') === 'g1')!;
+    segment.rectLeft = 200; segment.rectWidth = 80;
+    const pill = segment.querySelector('[data-group-pill]')!;
+    pill.rectLeft = 200; pill.rectWidth = 30;
+    const s2 = segment.querySelector('.tab')!;
+    s2.rectLeft = 235; s2.rectWidth = 40;
+
+    s1.dispatch('dragstart', { target: s1, preventDefault: () => {}, dataTransfer: { setData: () => {} } });
+    dragOver(els.tabStrip, 210);
+    assert.strictEqual(insertLine(doc).style.left, '200px',
+      'the line sits at the segment edge, left of the group icon');
   });
 
   test('collapsing the active group falls focus back to the nearest visible tab', () => {
@@ -8617,9 +8741,17 @@ suite('chat client logic: context menu items (stub DOM, )', () => {
     const messages = new StubNode('div');
     messages.className = 'messages';
     const pop = popoverElements();
-    const harness = loadClient({ messages, popover: pop.root });
+    // [CUSTOM- 2026-12-03 右键菜单需要真实渲染二级菜单的测试（分组 / 颜色）。
+    const ctxMenu = new StubNode('div');
+    ctxMenu.className = 'ctx-menu';
+    ctxMenu.hidden = true;
+    const ctxItems = new StubNode('div');
+    ctxItems.className = 'ctx-items';
+    ctxMenu.appendChild(ctxItems);
+    const harness = loadClient({ messages, popover: pop.root, ctxMenu });
     const { NS } = harness;
     NS.popover.install();
+    NS.contextMenu.install();
     // Claude 支持消息级 fork；测试菜单动作时先把这个能力位打开（这个 harness 没接输入卡）。
     NS.composer.canForkAtMessage = () => true;
     const posted: Array<Record<string, unknown>> = [];
@@ -8628,7 +8760,10 @@ suite('chat client logic: context menu items (stub DOM, )', () => {
     // 「entryTextOf → transcriptView.entry」的前提，桩里同样要走一遍。
     NS.transcriptView.init(messages);
     NS.transcriptView.append({ id: 'u1', kind: 'user', at: 1, text }, undefined);
-    return { NS, posted, pop, messages, win: harness.win, doc: harness.doc };
+    return {
+      NS, posted, pop, messages, win: harness.win, doc: harness.doc,
+      docListeners: harness.docListeners, ctxMenu, ctxItems,
+    };
   }
 
   function labels(items: Array<{ label?: string; separator?: boolean }>): string {
@@ -8979,6 +9114,28 @@ suite('chat client logic: context menu items (stub DOM, )', () => {
     const recolored = posted.filter(m => m.type === 'setUiPref').pop() as typeof saved;
     assert.strictEqual(recolored.tabGroups.groups[0].color, 'purple');
     assert.ok(pillItems.some(i => i.label === 'Delete Group'));
+  });
+
+  // [CUSTOM- 2026-12-03 用户报：鼠标从一级菜单移向二级菜单、还没点菜单就消失了。
+  // 根因是二级菜单的子项也挂了 mouseenter → closeSub；这里钉住"子项悬停不关自己的菜单"。
+  test('hovering a submenu item keeps its submenu open', () => {
+    const { ctxItems, ctxMenu, docListeners } = withEntry();
+    const tab = new StubNode('button');
+    tab.className = 'tab';
+    tab.setAttribute('data-session-id', 's1');
+    for (const fn of docListeners.contextmenu ?? []) {
+      fn({ target: tab, preventDefault: () => {}, clientX: 20, clientY: 20 });
+    }
+    assert.strictEqual(ctxMenu.hidden, false, 'the context menu opens');
+    const groupParent = ctxItems.childNodes.find(b => b.textContent.includes('Group'))!;
+    assert.ok(groupParent, 'the Group parent item is rendered');
+    groupParent.dispatch('mouseenter', {});
+    const sub = ctxMenu.childNodes.find(c => c.className === 'ctx-submenu')!;
+    assert.strictEqual(sub.hidden, false, 'hovering the parent opens the submenu');
+    const child = sub.childNodes.find(c => c.textContent.includes('New Group'))!;
+    assert.ok(child, 'the submenu has its first child');
+    child.dispatch('mouseenter', {});
+    assert.strictEqual(sub.hidden, false, 'hovering a child must not close its own submenu');
   });
 
   test('Side tab menus retain only copy and close actions', () => {

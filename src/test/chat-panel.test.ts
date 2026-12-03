@@ -4517,6 +4517,7 @@ suite('chat panel: 新会话 tab 插到源 tab 右侧', () => {
       ],
       assignments: { s1: 'g1', s2: 'missing', s3: 7 },
       collapsed: ['g1', 'missing', 'g1'],
+      layout: ['tab:s1', 'group:g1', 'group:missing', 'tab:s2', 'tab:s2', 'nonsense'],
     }), {
       groups: [
         { id: 'g1', name: 'Core', color: 'blue' },
@@ -4524,8 +4525,10 @@ suite('chat panel: 新会话 tab 插到源 tab 右侧', () => {
       ],
       assignments: { s1: 'g1' },
       collapsed: ['g1'],
+      layout: ['tab:s1', 'group:g1', 'tab:s2'],
     }, 'invalid parts are dropped, a missing name gets a readable fallback');
-    assert.deepStrictEqual(sanitizeTabGroups({}), { groups: [], assignments: {}, collapsed: [] },
+    assert.deepStrictEqual(sanitizeTabGroups({}),
+      { groups: [], assignments: {}, collapsed: [], layout: [] },
       'an explicit empty object deletes every group');
   });
 
