@@ -7,7 +7,7 @@
 ## 状态快照
 
 - **最近更新**：2026-12-03
-- **整体状态**：**v1.20.0 已发布**（GitHub Release 附 `vscode-acp-client-1.20.0.vsix`）；其后有一批未提交的面板改进（列表搜索模糊匹配、New Session in This Folder 继承 agent、默认 Agent 按钮样式、上下文圆环交互、会话页签分组），**待真机验收**（见「当前任务」）。
+- **整体状态**：**v1.21.0 已发布**（2026-12-03，提交 `600c1b4`，标签 `v1.21.0`，Release 附 `vscode-acp-client-1.21.0.vsix`）：会话页签分组（群组模式）、列表搜索模糊匹配、上下文圆环悬停/点击、`/` 命令面板与恢复中状态修复、链接右键复制。**真机验收未做**（见「当前任务」）。
 - **当前分支（必填）**：`main`。
 - **最后验证状态**（2026-12-03，本轮改动）：`npm run lint` / `npm run typecheck` ✅；`npm run test:unit` **484 / 52 文件** ✅；`npm test`（真实宿主）**878 passing / 0 failing** ✅；`node scripts/check-webview-client.mjs` ✅；`sh check-docs.sh` ✅。
 
