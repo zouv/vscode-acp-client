@@ -141,6 +141,11 @@ Webview 默认弹 **Chromium 的原生菜单**，它在这个面板上有两个�
 
 - `contextmenu` 上 `preventDefault()` **整体接管**（留着原生菜单会得到两个菜单）。
 - 项：`Copy selection`（选区，**无选区时禁用**）/ `Copy message` / `Copy code` / `Select all`。**没有 Cut/Paste**。
+  链接另有可复制地址：`[data-href]` → `Copy link address`；`[data-path]`（正文本地链接 / 引用 chip /
+  工具卡 locations）→ `Copy path`，带行号时写成 `path:line` 或 `path:line-endLine`。
+  鼠标按下链接时 `mousedown` 取消默认动作（**不聚焦**）：锚点聚焦会被浏览器 `scrollIntoView`
+  并把正文的 `content-visibility` 从 `auto` 翻成 `visible` —— 高度一变整张卡片就跳。取消只影响
+  鼠标（键盘 Tab 仍能聚焦，Enter 触发的 click 不经过 mousedown）。
   主会话 `.messages` 内存在非空选区时另有 `Side Chat with Selection`：`itemsFor()` 创建闭包时经
   `NS.bridge.currentSessionId()` 捕获源 sessionId 与 selectedText，发送 `openSide`；**不传 entryId/messageId**，
   所以即使右键旧消息也从打开时的会话末尾 fork。Side surface 不显示该入口，也不显示普通 `Fork from here`。

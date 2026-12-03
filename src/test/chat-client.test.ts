@@ -3543,6 +3543,19 @@ suite('chat client logic: history picker filter (stub DOM)', () => {
     assert.strictEqual(list.querySelectorAll('.outline-item').length, 3, 'every session is back');
   });
 
+  // [CUSTOM- 2026-12-03 只有一个目录候选时，chip 也必须可见：旧判据把它整颗隐藏，
+  // 于是「All folders」这个开关根本打不开（用户报的草稿页历史列表）。
+  test('a single directory still offers the filter chip and All folders', () => {
+    const { docListeners, tree } = openedPicker({
+      sessions: [SESSIONS[0]],
+      directories: [DIRECTORIES[0]],
+    });
+    assert.strictEqual(tree.chip.hidden, false, 'the chip stays reachable');
+    dispatchClick(tree.chip, docListeners);
+    const all = filterRows(tree.menu).find(r => r.getAttribute('data-filter-key') === '');
+    assert.ok(all, 'the menu offers All folders');
+  });
+
   test('a click genuinely outside the drawer still closes it', () => {
     // The guard against over-correcting: the click-away behaviour has to survive.
     const { docListeners, tree } = openedPicker();
@@ -5571,6 +5584,21 @@ suite('chat client logic: image chip and pinned question (stub DOM)', () => {
     assert.strictEqual(copyDetails.open, true, 'starts expanded');
     dispatchClick(caret, docListeners);
     assert.deepStrictEqual(jumps, [], 'the caret must NOT jump back to the original');
+  });
+
+  // [CUSTOM- 2026-12-03 克隆体里的链接（正文链接 / 文件引用 chip / 终端）有自己的
+  // 委托出口；点它们时面板不能替用户跳回原消息（否则既打不开文件，整张卡还会被拽动 ——
+  // 用户报的"点击带链接的文本，卡片向上跳动"）。
+  test('a link inside a card does not jump back to the original', () => {
+    const { host, scrollTo, jumps, docListeners } = stickySetup([{ id: 'u1', top: 8, height: 40 }]);
+    scrollTo(100);
+    const card = cardOf(host, 'u1') as StubNode;
+    const link = new StubNode('a');
+    link.setAttribute('data-path', 'src/a.ts');
+    (card.querySelector('.sticky-body') as StubNode).appendChild(link);
+
+    dispatchClick(link, docListeners);
+    assert.deepStrictEqual(jumps, [], 'the link keeps its own action — no jump');
   });
 
   // [CUSTOM- 收缩状态**按会话**记（用户报：切一次 tab 就弹回展开）。
@@ -8724,6 +8752,39 @@ suite('chat client logic: file links in prose (stub DOM)', () => {
       { type: 'openLink', href: 'https://example.com' },
     ]);
   });
+
+  /** 沿祖先链派发 mousedown，返回 preventDefault 是否被调用。 */
+  function dispatchMouseDown(target: StubNode, button: number): boolean {
+    const path: StubNode[] = [];
+    for (let node: StubNode | null = target; node; node = node.parentNode) { path.push(node); }
+    let prevented = false;
+    const event = {
+      target,
+      button,
+      preventDefault: () => { prevented = true; },
+      stopPropagation: () => { /* nothing to stop in the stub */ },
+    };
+    for (const node of path) { node.dispatch('mousedown', event); }
+    return prevented;
+  }
+
+  // [CUSTOM- 2026-12-03 鼠标点链接时取消 mousedown 的默认动作（= 不聚焦）：
+  // 锚点聚焦会让浏览器把它 scrollIntoView，并把正文的 content-visibility 从 auto 翻成
+  // visible —— 高度一变，整张消息卡片就"向上跳动"（用户报的）。
+  test('pressing a link never focuses it, so the card cannot jump', () => {
+    const harness = loadClient();
+    const root = new StubNode('div');
+    const link = new StubNode('a');
+    link.setAttribute('data-path', 'GOAL.md');
+    const text = new StubNode('span');
+    root.appendChild(link);
+    root.appendChild(text);
+    harness.NS.links.installDelegatedHandlers(root);
+
+    assert.strictEqual(dispatchMouseDown(link, 0), true, 'left press on a link is cancelled');
+    assert.strictEqual(dispatchMouseDown(text, 0), false, 'plain text keeps native behaviour');
+    assert.strictEqual(dispatchMouseDown(link, 2), false, 'right press is not ours');
+  });
 });
 
 // [CUSTOM- 右键菜单「按上下文给项」。
@@ -8803,6 +8864,43 @@ suite('chat client logic: context menu items (stub DOM, )', () => {
     assert.ok(copyMessage, `expected Copy message, got: ${labels(items)}`);
     copyMessage.run();
     assert.deepStrictEqual(posted, [{ type: 'copy', text }], 'the record正文 goes to the clipboard channel');
+  });
+
+  // [CUSTOM- 2026-12-03 链接的两种通道各有一条可复制的地址：data-href 是外部链接，
+  // data-path 是本地文件（正文链接 / 引用 chip / 工具卡 locations）。后者此前没有菜单项。
+  test('a data-href link offers Copy link address', () => {
+    const { NS, posted } = withEntry();
+    const link = new StubNode('a');
+    link.setAttribute('data-href', 'https://example.com/x');
+    const items = NS.contextMenu.itemsFor(link) as Array<{ label: string; run: () => void }>;
+    const item = items.find(i => i.label === 'Copy link address');
+    assert.ok(item, `expected Copy link address, got: ${labels(items)}`);
+    item.run();
+    assert.deepStrictEqual(posted, [{ type: 'copy', text: 'https://example.com/x' }]);
+  });
+
+  test('a data-path link offers Copy path, with the line range when it has one', () => {
+    const { NS, posted } = withEntry();
+    const link = new StubNode('a');
+    link.setAttribute('data-path', 'src/a.ts');
+    link.setAttribute('data-line', '12');
+    link.setAttribute('data-end-line', '20');
+    const items = NS.contextMenu.itemsFor(link) as Array<{ label: string; run: () => void }>;
+    const item = items.find(i => i.label === 'Copy path');
+    assert.ok(item, `expected Copy path, got: ${labels(items)}`);
+    item.run();
+    assert.deepStrictEqual(posted, [{ type: 'copy', text: 'src/a.ts:12-20' }]);
+  });
+
+  test('a data-path link without line info copies the bare path', () => {
+    const { NS, posted } = withEntry();
+    const link = new StubNode('a');
+    link.setAttribute('data-path', 'src/a.ts');
+    const items = NS.contextMenu.itemsFor(link) as Array<{ label: string; run: () => void }>;
+    const item = items.find(i => i.label === 'Copy path');
+    assert.ok(item, `expected Copy path, got: ${labels(items)}`);
+    item.run();
+    assert.deepStrictEqual(posted, [{ type: 'copy', text: 'src/a.ts' }]);
   });
 
   test('an assistant record offers Fork from here; a user record does not', () => {

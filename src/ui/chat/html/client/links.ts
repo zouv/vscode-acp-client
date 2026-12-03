@@ -226,6 +226,19 @@ export const linksClient = `
         return;
       }
     });
+
+    // [CUSTOM- 2026-12-03 鼠标点链接时别让锚点拿焦点。
+    // 锚点一旦聚焦，浏览器会把它 scrollIntoView（整张消息卡片被拽动），并且
+    // [data-render-window] 的 :focus-within 会把正文的 content-visibility 从 auto 翻成
+    // visible —— 高度一变，周边文字跟着跳（用户报的"点击带链接的文本，整个卡片向上跳动"）。
+    // 取消 mousedown 的默认动作只挡"聚焦 / 拖选"，click 照常派发；键盘 Tab 仍能聚焦，
+    // 键盘用户不受影响（Enter 触发 click 的路径也不经过 mousedown）。
+    root.addEventListener('mousedown', function (event) {
+      if (!event || (typeof event.button === 'number' && event.button !== 0)) { return; }
+      var target = event.target;
+      if (!target || !target.closest) { return; }
+      if (target.closest('[data-href], [data-path]')) { event.preventDefault(); }
+    });
   }
 
   NS.links = {

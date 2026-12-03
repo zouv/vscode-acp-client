@@ -265,9 +265,11 @@ export const sessionMenuClient = `
   function renderChip() {
     if (!filterChip) { return; }
     var option = activeOption();
-    // A single directory means filtering has nothing to do — but an ACTIVE filter
-    // must always be reachable, or the user could never turn it off.
-    filterChip.hidden = !option && menuOptions().length < 2;
+    // [CUSTOM- 2026-12-03 只要列表里有**任何**目录候选就显示 chip。
+    // 原判据是"少于两个候选且没有活动过滤就隐藏"——于是草稿页只有一个目录时整颗
+    // chip 消失，用户连「All folders」这个开关都打不开（用户报的就是这个）。
+    // 过滤状态（All folders / 某目录）必须始终可见、可达；真的一个候选都没有时才隐藏。
+    filterChip.hidden = menuOptions().length === 0;
     NS.dom.clear(filterChip);
     var icon = NS.icons && NS.icons.icon ? NS.icons.icon('folder', 'filter-icon') : null;
     if (icon) { filterChip.appendChild(icon); }

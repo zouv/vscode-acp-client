@@ -9,9 +9,16 @@
 - **最近更新**：2026-12-03
 - **整体状态**：**v1.21.1 已发布**（2026-12-03，提交 `d5f5d73`，标签 `v1.21.1`，Release 附 `vscode-acp-client-1.21.1.vsix`）：`/` 命令列表紧凑展示、页签分组与未分组页签交错顺序、浮动插入线、分组内活动页签整圈组色、二级菜单悬停修复。v1.21.0 的分组功能也在其中。**真机验收未做**（见「当前任务」）。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-12-03）：`sh manager.sh verify` ✅（lint / typecheck / test:unit **484 / 52 文件** / 真实宿主 **882 passing**）；`node scripts/check-webview-client.mjs` ✅；`sh check-docs.sh` ✅。
+- **最后验证状态**（2026-12-03）：`sh manager.sh verify` ✅（lint / typecheck / test:unit **484 / 52 文件** / 真实宿主 **882 passing**）；`node scripts/check-webview-client.mjs` ✅；`sh check-docs.sh` ✅。**最新一轮**：文件链接右键 Copy path + 链接聚焦导致卡片跳动 + 历史目录 chip 单候选消失已实现，`npm run lint` / `npm run typecheck` / `npm run test:unit`（484）/ `npm test`（**888 passing**）/ `node scripts/check-webview-client.mjs` 全绿。
 
 ## 当前任务（In Progress）
+
+- **文件链接右键复制 + 链接聚焦跳动 + 历史目录 chip（实现与自动验证完成，待真机验收）**：
+  1. 右键文件路径链接（正文本地链接 / 用户气泡引用 chip / 工具卡 locations）→ **Copy path**，带行号时 `path:line` 或 `path:line-endLine`。
+  2. 鼠标按下链接不再聚焦（`mousedown` preventDefault），消除浏览器把锚点滚进视口 + `:focus-within` 翻转正文 `content-visibility` 造成的整卡跳动；键盘 Tab / Enter 不受影响。
+  3. 置顶悬浮卡克隆体里的链接 / 文件 chip / 终端 / 图片 chip 不再触发"跳回原消息"。
+  4. 会话历史抽屉的目录筛选 chip：只要列表里有候选目录就显示（草稿页单目录时也能打开 **All folders**）。
+  - 涉及文件：`html/client/contextMenu.ts`、`links.ts`、`stickyUser.ts`、`sessionMenu.ts`、`src/test/chat-client.test.ts`。
 
 - **v1.21.1 真机验收（实现与自动验证已完成，待人工确认）**：
   1. `/` 命令列表：Commands / Skills 分组标题、图标 + 命令名 + 单行省略描述；技能标记由适配器提供时归入 Skills。
@@ -26,38 +33,6 @@
   - 设计参考：`D:/Git/zgame/zgame_ai_coding/ai-gather/ux-ui-design-standards/docs/modules/06-grouped-tab-strip/README.md`（只取群组模式）。
 - **上下文圆环点击恢复 + 点击反馈（2026-12-03）**：悬停预览保留；点击钉住/再点关闭；点击时圆环脉冲反馈，面板打开期间保留底色。待真机确认观感。
 
-- **面板五项改进的真机验收（实现与自动验证已完成，待人工确认）**：
-  1. 目录地址栏 / 会话历史抽屉搜索：输入 `deskbox` 应命中 `desk-box`，输入 `deehar` 应命中 `Deepseek-harness`（`_`、`.`、空格同理）；两处行为一致。
-  2. 会话页签右键 → `New Session in This Folder`：新草稿应继承源会话的目录**和 agent**；草稿页地址栏的 Agent 图标仍可切换。
-  3. 页签栏右侧默认 Agent 按钮：应有与地址栏目录栏相同的底色圆角色块，显示品牌图标 + 下拉三角（**不显示 Agent 工具名**）；打开菜单时描边高亮。
-  4. 输入框下方 `/` 按钮：弹出命令列表后**再点一次收起**；点击列表项应把 `/命令 ` 写进输入框（悬停高亮不再让点击失效）。
-  5. 输入框上下文圆环：**悬停即显示**信息面板、移出关闭；点击不再触发面板（点面板外 / Esc 仍可关闭）。
-  6. 新开面板点 "Restore 1 session"：恢复完成前中间应显示 **"Restoring 1 session…" + 转圈**，不再提前显示 "Claude Code is ready"；恢复完成后回到正常内容。
-  - 涉及文件：`html/client/dom.ts`、`tabs.ts`、`contextMenu.ts`、`boot.ts`、`composer.ts`、`contextTip.ts`、`html/styles.ts`、`tabs.spec.ts`、`dom.spec.ts`、`src/test/chat-client.test.ts`。
-
-- **v1.20.0 真机联调与验收（实现、自动验证与发布均已完成；以下只列待人工确认的点）**：
-  - 0（回归）：Model providers 编辑 → Done 应立刻关掉子面板；草稿页模型菜单出现提供商分组（名称 + 协议标签 + 分隔线，行缩进）；配一个 `openai` 提供商给 Claude 用时显示"only available to Codex agents"。
-  - 0b：草稿页点地址栏 Agent 图标 → 弹出列表可切换（只影响该草稿）；切换后模型/命令候选与历史抽屉都跟着换；会话页该图标不可点、悬停写明 "fixed for this session"；草稿页与 Codex 会话并存时历史列表不再串台。
-  - 0c：Model providers 连续 Add provider / Add model、边输入边看是否还会闪或被覆盖（不应再重建卡片；非法条目只在下方提示）；API key 的眼睛可切明文；提供商会话的模型菜单有该提供商一段（不再空白），按钮显示 "(供应商) 模型名"。
-  - 0d：同一 id 的 anthropic / openai 两份配置都能保存（旧数据里被丢的那份要重新加）。
-  - 0e：同一供应商填 Anthropic + OpenAI 两个端点后，Claude 与 Codex 各开一条会话，确认两者都走对 URL（`vac.logTraffic` 看 `_meta.claudeCode.options` 与进程启动 env）。
-  - 0f（表单预览对齐 Claude Code）：让 agent 发一个带选项 preview 的 AskUserQuestion，窄面板上下排、宽面板（≥576px）左右排；悬停/键盘切换选项时预览跟着换；多选不出现预览面板。
-  - 1（Claude）：加一个 anthropic 提供商（baseUrl + key + 模型），选中后建会话；确认请求真走该 baseUrl；重启后从历史重开仍走同一提供商。
-  - 2（Codex）：加一个 openai 提供商，建会话确认起了**独立进程**（日志 `Spawning agent "Codex CLI@<id>"`）、会话可恢复、默认 Codex 会话不受影响。
-  - 3：删掉还被历史引用的提供商后，打开旧会话应退回基础 agent（不崩）。
-  - 已知风险：Claude 若本机未登录且只用第三方提供商，`initialize` 阶段的登录检查是否放行未实测（`ANTHROPIC_AUTH_TOKEN` 已给占位值）；Codex 只支持 Responses 协议。
-
-- **v1.19.3 真机验收（实现、自动验证与发布均已完成）**：
-  1. **流式输出不再关浮层**：`html/client/dom.ts` 新增 `isTranscriptScroll`，`contextMenu.ts` / `popover.ts` / `tabs.ts`（默认 Agent 菜单）的 document `scroll` 监听忽略来自记录区（含工具卡内层）的自动追尾滚动；其他滚动 / 点击 / resize 仍关闭。
-  2. **移除视图标题栏按钮**：`package.json` 的 `view/title` 删掉 `vac.newConversation` 与 `vac.attachFile`（命令仍在命令面板）。
-  3. **固定功能键**：`html/client/shortcuts.ts` 的 `fixedAction` / `blockedFixed`：F2 → `tabs.renameActive`（与右键 Rename 同一浮层）、F3 → `sessionMenu.toggle`（搜索条打开时 F3 归 `findBar` 的"下一个命中"）、F4 → `directoryMenu.toggle`（空态 `#cwdBtn` disabled 不响应）；对应 JS 模块已导出 `toggle` / `renameActive`。
-  4. 真机验收点：流式输出时右键页签菜单保持打开；改名浮层不再被输出打断；F2/F3/F4 各按两次开/关；搜索条打开时 F3 仍是下一个命中；空态按 F4 无反应；标题栏只剩 Open-in-editor / Stop / Disconnect 等原有按钮。
-- **v1.19.0 / v1.19.1 / v1.19.2 / v1.18.0 真机验收**（实现、自动验证与发布均已完成）：
-  1. **草稿快照**：重载 → 默认 Agent 选 Codex → 点 `+`，模型 / 推理强度 / 模式选择器与 `/` 命令是否出现；若仍空，查 `~/.vac/vac.log` 的 `listDraftOptions for Codex CLI:` 行。
-  2. **Agent 标识**：页签悬停时 ID 前有品牌图标；地址栏目录前有图标（草稿跟默认 agent）；历史抽屉标题行只有图标、悬停显示名称；Agents 树根节点有品牌图标。默认 Agent 下拉的图标/勾选是否居中对齐；浅色/深色主题各看一眼。
-  3. **v1.19.0 遗留 7 条**：只配 Codex 的空态文案；Codex Fork/Rewind；模型菜单有自定义模型；Tip 模型名与 `/compact`；`codexSessionsDir` 重扫；默认 Agent 双向同步；下拉不被裁切。
-  4. **v1.18.0 复验 4 条**：自定义模型新增后立即出现在草稿候选；目录抽屉前缀路径的 `Use this directory`；历史列表宽度 600 与面板收缩；历史目录菜单排序与「还原」。
-
 > 更早的验收细节见 `docs/03-验收清单.md`；更早的会话记录查 git log。
 
 ## 阻塞 / 待决策
@@ -66,10 +41,9 @@
 
 ## 下一步（Next Steps）
 
-1. `npm run dev:host` 验收本轮面板三项改进（搜索 `deskbox` 命中 `desk-box`；New Session in This Folder 继承 agent；默认 Agent 按钮新样式），同时跑一遍 `npm test`（真实宿主）。
-2. 按「当前任务」里提供商分组的 3 条联调；顺带验收 v1.19.3：流式输出时页签右键菜单 / 改名浮层保持打开；F2/F3/F4 开/关；搜索条打开时 F3 行为；空态 F4 无反应；标题栏两个按钮已消失。
-3. 按「当前任务」里 v1.19.x 四条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
-4. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
+1. `npm run dev:host` 验收本轮：右键文件路径链接出现 **Copy path**（带行号复制 `path:line[-endLine]`）；点击正文链接不再让卡片跳动；置顶悬浮卡里的链接 / 文件 chip 不再触发跳转。
+2. 按「当前任务」里 v1.21.1 / 会话页签分组 / 上下文圆环三条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
+3. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
 
 ## 如何运行 / 测试（Quick Verify）
 

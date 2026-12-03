@@ -578,6 +578,14 @@ export const stickyUserClient = `
         if (event.stopPropagation) { event.stopPropagation(); }
         return;
       }
+      // [CUSTOM- 2026-12-03 克隆体里的可交互元素（正文链接、文件引用 chip、终端、
+      // 图片 chip）有自己的委托出口（links.ts / lightbox）。点它们时**不要**替用户
+      // 跳到原消息 —— 否则既打不开文件，整个面板还会被拽动（用户报的"点击带链接的
+      // 文本，卡片向上跳动"）。放行冒泡即可。
+      var inner = event.target && event.target.closest
+        ? event.target.closest('a, button, [data-href], [data-path], [data-terminal], .content-image-chip')
+        : null;
+      if (inner) { return; }
       // [CUSTOM- 拖选文本松手时浏览器**仍会派发 click**（mousedown/mouseup 落点相同）——
       // 旧逻辑把它当成"点卡片"，于是刚框选好的内容立刻被跳转/滚动带走（用户报："点击后
       // 松开就触发定位，没法框选复制里面的一段文本"）。手里已经有选区就不跳转：

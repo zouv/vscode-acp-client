@@ -441,6 +441,25 @@ export const contextMenuClient = `
       });
       items.push({ separator: true });
     }
+    // [CUSTOM- 2026-12-03 文件路径链接（正文里的本地链接、引用 chip、工具卡 locations）
+    // 走的是 data-path → openFile 通道，没有 data-href；右键同样要能复制地址。
+    // 行号是这条通道的一部分（点它是"打开到这个位置"），复制时一并带上。
+    var pathEl = target && target.closest ? target.closest('[data-path]') : null;
+    var pathValue = pathEl ? String(pathEl.getAttribute('data-path') || '') : '';
+    if (pathValue) {
+      var pathLine = pathEl.getAttribute('data-line');
+      var pathEndLine = pathEl.getAttribute('data-end-line');
+      var pathText = pathValue;
+      if (pathLine) {
+        pathText += ':' + pathLine;
+        if (pathEndLine && pathEndLine !== pathLine) { pathText += '-' + pathEndLine; }
+      }
+      items.push({
+        label: 'Copy path',
+        run: function () { copy(pathText); }
+      });
+      items.push({ separator: true });
+    }
     // [CUSTOM- 通用项叫 'Copy selection'，不叫 'Copy'：用户看到一条**永远灰着**的
     // Copy 会问"这是干什么的"（实际上它就是复制当前选区，右键时通常没有选区）。
     // 标签本身说明语义，灰态才不显得像坏了。上下文专属的 Copy（大纲行 / 地址栏）
