@@ -11,7 +11,7 @@
 
 ---
 
-## [未发布]
+## [1.21.4] - 2026-12-05
 
 ### 修复
 - 修复 **Reload Window 或关掉 IDE 再打开后，编辑区的 VAC Chat 面板消失**：为 `vac-chat-editor` 注册 `WebviewPanelSerializer`（并补上 `onWebviewPanel` 激活事件），窗口重载后编辑区面板与之前的会话页签会一起恢复。

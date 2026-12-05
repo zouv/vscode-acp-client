@@ -7,18 +7,16 @@
 ## 状态快照
 
 - **最近更新**：2026-12-05
-- **整体状态**：**v1.21.3 已发布**（2026-12-05，提交 `46146a2`，标签 `v1.21.3`，Release 附 `vscode-acp-client-1.21.3.vsix`）：工具卡状态圆点悬停提示、New Session 首条消息后的页签落点改按渲染顺序计算。**真机验收未做**（见「当前任务」）。v1.21.2 及更早的发布内容见 `CHANGELOG`。
+- **整体状态**：**v1.21.4 已发布**（2026-12-05）：Reload / 重开 IDE 后恢复编辑区 VAC Chat 面板；连接不再自动创建空会话，改为 New Session 草稿页。**真机验收未做**（见「当前任务」）。v1.21.3 及更早的发布内容见 `CHANGELOG`。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-12-05，发布前）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486 / 52 文件）、`npm test` ✅（真实宿主 **888 passing**）、`node scripts/check-webview-client.mjs` ✅、`sh check-docs.sh` ✅；`npm run vsix` ✅（`release/vscode-acp-client-1.21.3.vsix`，1.16 MB，sha256 `8ff2ec9c…`）。真 Chromium 验证：状态圆点 `title="Completed"`、用户真实分组布局下新页签落在末尾。
-- **增补验证**（2026-12-05，重载恢复改动）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486）、`npm test` ✅（888）；真机（Reload 后面板恢复 / 不再自动建空会话）待验收。
+- **最后验证状态**（2026-12-05，发布前）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486 / 52 文件）、`npm test` ✅（真实宿主 **888 passing**）、`node scripts/check-webview-client.mjs` ✅、`sh check-docs.sh` ✅；`npm run vsix` ✅（`release/vscode-acp-client-1.21.4.vsix`）。真机（Reload 后面板恢复 / 不再自动建空会话）待验收。
 
 ## 当前任务（In Progress）
 
-- **2026-12-05 窗口重载后保留编辑区 VAC Chat 面板 / 不再自动建空会话（实现与自动验证完成，待真机确认）**：
+- **2026-12-05 窗口重载后保留编辑区 VAC Chat 面板 / 不再自动建空会话（已随 1.21.4 发布，待真机确认）**：
   1. `ChatViewProvider` 注册 `vac-chat-editor` 的 `WebviewPanelSerializer`（`package.json` 补 `onWebviewPanel:vac-chat-editor` 激活事件）；`ChatEditorPanel.restore(panel)` 接管重载交回的面板、挂监听并 `attachSurface`。侧边栏视图由 VS Code 自己持久化，未改；Side 仍不恢复。
   2. `ChatPanelHost.handleConnectAgent` 在没有活会话时不再 `createSession`：面板停在客户端 New Session 草稿页，首条消息才 `session/new`。这样 agent 历史里不再留空会话，重载后的恢复快照也不会把空标签端回来。
-  3. 测试：`chat-panel.test.ts` 两条断言改为「连接不建会话」。已跑 `npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486）、`npm test` ✅（888）。
-  4. 下一步：`npm run dev:host` 里开编辑区 VAC Chat → Reload Window，确认面板自动回来、恢复卡片 / New Session 草稿正常；再确认连接后不再出现空的 `session/new` 标签。
+  3. 下一步：`npm run dev:host` 里开编辑区 VAC Chat → Reload Window，确认面板自动回来、恢复卡片 / New Session 草稿正常；再确认连接后不再出现空的 `session/new` 标签。
 
 - **2026-12-05 工具卡状态提示 / New Session 落点（已随 1.21.3 发布，待真机确认）**：
   1. `toolCallView.ts` 的 `applyStatusTip` / `statusSpan`：状态圆点带 `title` + `aria-label`（Pending / Running / Completed / Failed），状态更新时一并改写；预览页已确认 `title="Completed"` 落在 `.tool-status` 上。
