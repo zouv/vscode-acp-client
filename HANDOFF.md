@@ -6,12 +6,18 @@
 
 ## 状态快照
 
-- **最近更新**：2026-12-03
+- **最近更新**：2026-12-05
 - **整体状态**：**v1.21.2 已发布**（2026-12-03，提交 `3182731`，标签 `v1.21.2`，Release 附 `vscode-acp-client-1.21.2.vsix`）：文件路径链接右键 Copy path、点击链接不再让卡片跳动、置顶卡链接不再误跳、历史目录筛选 chip 单候选时可见。v1.21.1 的 `/` 命令列表与页签分组也在其中。**真机验收未做**（见「当前任务」）。
+- **2026-12-05 在途**：工具卡状态圆点加悬停提示（已实现）；New Session 首条消息后的页签落点改为按渲染顺序计算（已实现）。两项均待真机验证（见「当前任务」第一条）。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-12-03）：`sh manager.sh verify` ✅（lint / typecheck / test:unit **484 / 52 文件** / 真实宿主 **888 passing**）；`node scripts/check-webview-client.mjs` ✅；`sh check-docs.sh` ✅；`npm run vsix` ✅（`release/vscode-acp-client-1.21.2.vsix`，1.16 MB）。
+- **最后验证状态**（2026-12-05）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486 / 52 文件）、`node scripts/check-webview-client.mjs` ✅；真 Chromium 验证：状态圆点 `title="Completed"`、用户真实分组布局下新页签落在末尾。未跑真实宿主 `npm test`。2026-12-03 的 `sh manager.sh verify` ✅（真实宿主 888 passing）仍为最近一次全量。
 
 ## 当前任务（In Progress）
+
+- **2026-12-05 工具卡状态提示 / New Session 落点（已实现，待真机确认）**：
+  1. `toolCallView.ts` 的 `applyStatusTip` / `statusSpan`：状态圆点带 `title` + `aria-label`（Pending / Running / Completed / Failed），状态更新时一并改写；预览页已确认 `title="Completed"` 落在 `.tool-status` 上。
+  2. `tabs.ts` 的 `adoptDraftPosition`：邻居改为 `visualOrderAroundDraft`（读 `layoutSlots()` 渲染顺序、分组段按成员展开），`tabOrder` 与 `tabGroups.layout` 同步落点；新增诊断 `[vac] draft adopt …`。**用户报的「新页签跑到前面」未能在 1.21.2 的模拟里复现**（用 VSCodium 真实 `tabOrder`/`tabGroups` 状态跑真 Chromium，新页签稳定落在末尾）；本次修的是逻辑顺序与视觉顺序可能漂移这一类。真机若仍出现，看 `~/.vac/vac.log` 的 `[vac] draft adopt` 行（at/left/right/next）。
+  3. 下一步：`npm run dev:host` 里重复「页签栏末尾 + → 发首条消息」，确认页签留在原处；悬停状态圆点看提示文案。
 
 - **v1.21.1 真机验收（实现与自动验证已完成，待人工确认）**：
   1. `/` 命令列表：Commands / Skills 分组标题、图标 + 命令名 + 单行省略描述；技能标记由适配器提供时归入 Skills。
@@ -34,9 +40,10 @@
 
 ## 下一步（Next Steps）
 
-1. `npm run dev:host` 验收 v1.21.2：右键文件路径链接出现 **Copy path**（带行号复制 `path:line[-endLine]`）；点击正文链接不再让卡片跳动；置顶悬浮卡里的链接 / 文件 chip 不再触发跳转；历史抽屉只有一个目录候选时筛选 chip 仍可见、可打开 **All folders**。
-2. 按「当前任务」里 v1.21.1 / 会话页签分组 / 上下文圆环三条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
-3. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
+1. `npm run dev:host` 验收今天的改动：工具卡状态圆点悬停有文案（Running / Completed…）；页签栏末尾 `+` 发首条消息后新页签留在末尾（分组打开时也一样）。若复现「跑到前面」，抓 `~/.vac/vac.log` 里 `[vac] draft adopt` 那一行。
+2. `npm run dev:host` 验收 v1.21.2：右键文件路径链接出现 **Copy path**（带行号复制 `path:line[-endLine]`）；点击正文链接不再让卡片跳动；置顶悬浮卡里的链接 / 文件 chip 不再触发跳转；历史抽屉只有一个目录候选时筛选 chip 仍可见、可打开 **All folders**。
+3. 按「当前任务」里 v1.21.1 / 会话页签分组 / 上下文圆环三条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
+4. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
 
 ## 如何运行 / 测试（Quick Verify）
 

@@ -1602,41 +1602,98 @@ export const tabsClient = `
   }
 
   /**
-   * [CUSTOM- 2026-11-16] 草稿的首条消息发出后，用**这个草稿当前所在的视觉位置**
-   * 给新会话在 tabOrder 里占位。
+   * [CUSTOM- 2026-12-05] The strip's tabs in the order the user actually sees
+   * them, with each group segment expanded to its members in place (drafts
+   * included). Reads the rendered strip — since grouped tabs the visual order
+   * comes from 'tabGroups.layout', not from 'tabModels()', and the two can
+   * disagree (a group segment may sit between ungrouped tabs, or tabOrder may
+   * still carry ids that are not on screen).
+   *
+   * Returns null when the strip has not rendered the draft (caller falls back
+   * to the logical 'tabModels()' order).
+   */
+  function visualOrderAroundDraft(draftId) {
+    var slots = layoutSlots();
+    if (slots.length === 0) { return null; }
+    var models = tabModels();
+    var members = {};
+    var i;
+    for (i = 0; i < models.length; i++) {
+      if (models[i].kind === 'draft') { continue; }
+      var groupId = groupOfTabId(models[i].id);
+      if (groupId) { (members[groupId] = members[groupId] || []).push(models[i].id); }
+    }
+    var ids = [];
+    var at = -1;
+    for (i = 0; i < slots.length; i++) {
+      var slot = slots[i];
+      if (slot.kind === 'group') {
+        var list = members[slot.id] || [];
+        for (var m = 0; m < list.length; m++) { ids.push(list[m]); }
+      } else if (slot.kind === 'draft' && slot.id === draftId) {
+        at = ids.length;
+        ids.push(slot.id);
+      } else {
+        ids.push(slot.id);
+      }
+    }
+    return at < 0 ? null : { ids: ids, at: at };
+  }
+
+  /** The layout token a rendered tab lives under (a group member -> group token). */
+  function tokenForTabId(id) {
+    var groupId = groupOfTabId(id);
+    return groupId ? groupToken(groupId) : tabToken(id);
+  }
+
+  /**
+   * [CUSTOM- 2026-11-16] 草稿的首条消息发出后，用**这个草稿当前所在的位置**
+   * 给新会话在 tabOrder 与 layout 里占位。
    *
    * 草稿是纯客户端 tab，不在宿主的 tabOrder 里；新会话（有 sessionId 之后）第一次出现时
    * 这段顺序里没有它 ⇒ tabModels 把它当"未知"追加到末尾。用户看到的就是"我明明把
    * New Session 拖到中间了，发出第一条消息它又跳到最后"。
    *
-   * 做法：按当前视觉顺序列出所有**非草稿** tab，找到草稿两侧的邻居；把新 sessionId
-   * 插到这两个邻居之间，**同时保留 tabOrder 里已有的 id**（包括当前没有打开的会话 ——
-   * 它们的位置要留给以后重新打开时用）。视觉顺序里还没进 tabOrder 的会话按原顺序补进去。
-   * 必须在草稿被移除**之前**调用（resolveDraft 的第一行）。
+   * [CUSTOM- 2026-12-05] 邻居现在取自**渲染出来的条带**（分组段按成员展开），而不是
+   * 'tabModels()'：分组页签上线后，逻辑顺序与视觉顺序可能不一致（分组段可以夹在两个
+   * 未分组页签之间），按逻辑顺序算落点会把新页签放到用户没看见的位置。
+   *
+   * 把新 sessionId 插到草稿两侧邻居之间，**同时保留 tabOrder 里已有的 id**（包括当前
+   * 没有打开的会话 —— 它们的位置要留给以后重新打开时用）。必须在草稿被移除**之前**
+   * 调用（resolveDraft 的第一行）。
    */
   function adoptDraftPosition(draftId, sessionId) {
     if (!draftId || !sessionId) { return false; }
     var sideTabs = state.sessions.length > 0 && !!state.sessions[0].sideChat;
     if (sideTabs) { return false; }
     var models = tabModels();
-    var at = -1;
     var i;
-    for (i = 0; i < models.length; i++) {
-      if (models[i].kind === 'draft' && models[i].id === draftId) { at = i; break; }
+    var visual = visualOrderAroundDraft(draftId);
+    if (!visual) {
+      var fallbackAt = -1;
+      var fallbackIds = [];
+      for (i = 0; i < models.length; i++) {
+        fallbackIds.push(models[i].id);
+        if (models[i].kind === 'draft' && models[i].id === draftId) { fallbackAt = i; }
+      }
+      if (fallbackAt < 0) { return false; }
+      visual = { ids: fallbackIds, at: fallbackAt };
     }
-    if (at < 0) { return false; }
 
-    // Visible (non-draft) order, and where the draft sits among it.
-    var visible = [];
-    var pos = 0;
-    for (i = 0; i < models.length; i++) {
-      if (models[i].kind === 'draft') { continue; }
-      if (i < at) { pos++; }
-      if (models[i].id !== sessionId) { visible.push(models[i].id); }
+    // Neighbours in the visual order; other drafts are not stops.
+    var left = null;
+    var right = null;
+    for (i = visual.at - 1; i >= 0; i--) {
+      var lid = visual.ids[i];
+      if (lid !== sessionId && kindOfTabId(lid) !== 'draft') { left = lid; break; }
+    }
+    for (i = visual.at + 1; i < visual.ids.length; i++) {
+      var rid = visual.ids[i];
+      if (rid !== sessionId && kindOfTabId(rid) !== 'draft') { right = rid; break; }
     }
 
     // Start from the persisted order (closed sessions included), then append any
-    // visible session that was never dragged / persisted.
+    // rendered session that was never dragged / persisted, in rendered order.
     var next = [];
     var seen = {};
     for (i = 0; i < tabOrder.length; i++) {
@@ -1645,38 +1702,42 @@ export const tabsClient = `
       seen[id] = true;
       next.push(id);
     }
-    for (i = 0; i < visible.length; i++) {
-      if (seen[visible[i]]) { continue; }
-      seen[visible[i]] = true;
-      next.push(visible[i]);
+    for (i = 0; i < visual.ids.length; i++) {
+      var vid = visual.ids[i];
+      if (vid === sessionId || kindOfTabId(vid) === 'draft' || seen[vid]) { continue; }
+      seen[vid] = true;
+      next.push(vid);
     }
 
-    var right = pos < visible.length ? visible[pos] : null;
-    var left = pos > 0 ? visible[pos - 1] : null;
+    var rightAt = right ? next.indexOf(right) : -1;
+    var leftAt = left ? next.indexOf(left) : -1;
     var insertAt;
-    if (right && next.indexOf(right) >= 0) { insertAt = next.indexOf(right); }
-    else if (left && next.indexOf(left) >= 0) { insertAt = next.indexOf(left) + 1; }
-    else if (pos === 0) { insertAt = 0; }
+    if (rightAt >= 0) { insertAt = rightAt; }
+    else if (leftAt >= 0) { insertAt = leftAt + 1; }
+    else if (!left && right) { insertAt = 0; }
     else { insertAt = next.length; }
     next.splice(insertAt, 0, sessionId);
 
     tabOrder = next;
     // [CUSTOM- 2026-12-03] The draft's visual slot in the mixed layout becomes the
     // new session's slot. Without this the session would fall back to the layout end.
-    var slots = layoutSlots();
-    var tokenIndex = 0;
-    var foundDraft = false;
-    for (var si = 0; si < slots.length; si++) {
-      if (slots[si].kind === 'draft' && slots[si].id === draftId) { foundDraft = true; break; }
-      if (slots[si].kind !== 'draft') { tokenIndex += 1; }
+    ensureLayout(models);
+    var layoutToken = tabToken(sessionId);
+    if (tabGroups.layout.indexOf(layoutToken) < 0) {
+      var rightToken = right ? tokenForTabId(right) : '';
+      var leftToken = left ? tokenForTabId(left) : '';
+      var rightTokenAt = rightToken ? tabGroups.layout.indexOf(rightToken) : -1;
+      var leftTokenAt = leftToken ? tabGroups.layout.indexOf(leftToken) : -1;
+      if (rightTokenAt >= 0) { tabGroups.layout.splice(rightTokenAt, 0, layoutToken); }
+      else if (leftTokenAt >= 0) { tabGroups.layout.splice(leftTokenAt + 1, 0, layoutToken); }
+      else if (!left && right) { tabGroups.layout.splice(0, 0, layoutToken); }
+      else { tabGroups.layout.push(layoutToken); }
     }
-    if (foundDraft) {
-      ensureLayout(models);
-      var layoutToken = tabToken(sessionId);
-      if (tabGroups.layout.indexOf(layoutToken) < 0) {
-        tabGroups.layout.splice(Math.min(tokenIndex, tabGroups.layout.length), 0, layoutToken);
-      }
-    }
+    // [CUSTOM- 诊断常驻（与 tabdrag 同一条规矩）：真机再报"落点不对"时，日志里能直接
+    // 看到草稿在哪、两侧邻居是谁、最终插到哪。
+    console.warn('[vac] draft adopt ' + draftId + ' -> ' + sessionId
+      + ' at=' + visual.at + ' left=' + String(left) + ' right=' + String(right)
+      + ' next=' + next.join(','));
     // 先落盘再重渲染（与 dropOn 同一条规矩）：即使这一帧渲染失败，顺序也已经交上去了。
     NS.bridge.post({ type: 'setUiPref', tabOrder: next, tabGroups: groupsSnapshot() });
     return true;

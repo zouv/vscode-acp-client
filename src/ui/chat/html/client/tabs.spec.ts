@@ -226,6 +226,64 @@ describe('chat tabs: draft position becomes the session position', () => {
       type: 'setUiPref', tabOrder: ['a', 'b', 'fresh', 'c'],
     }));
   });
+
+  // [CUSTOM- 2026-12-05] Grouped strip: the draft is appended after the group
+  // segment, so the resolved session must stay there too. The logical order
+  // (tabModels) and the rendered order (tabGroups.layout) agree here; the test
+  // guards the layout token landing after the group token rather than mid-group.
+  it('keeps a draft created at the end after the group segment', () => {
+    const { tabs, bridge } = createClient();
+    tabs.applyPrefs({
+      tabOrder: ['c', 'a', 'b'],
+      tabGroups: {
+        groups: [{ id: 'g1', name: 'G', color: 'blue' }],
+        assignments: { a: 'g1', b: 'g1' },
+        collapsed: [],
+        layout: ['tab:c', 'group:g1'],
+      },
+    });
+    tabs.setGroupsSuspended(false);
+    tabs.setSessions([session('a'), session('b'), session('c')]);
+    tabs.setDrafts([{ draftId: 'd1', cwd: null }], 'd1');
+    bridge.post.mockClear();
+
+    expect(tabs.adoptDraftPosition('d1', 'fresh')).toBe(true);
+    expect(bridge.post).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'setUiPref',
+      tabOrder: ['c', 'a', 'b', 'fresh'],
+      tabGroups: expect.objectContaining({ layout: ['tab:c', 'group:g1', 'tab:fresh'] }),
+    }));
+  });
+
+  // A draft whose anchor is a grouped member renders at the END of the strip
+  // (the anchor is not a bare tab slot). The new session must follow what the
+  // user saw, not the logical anchor, or tabOrder and layout drift apart.
+  it('follows the rendered end even when the anchor is inside a group', () => {
+    const { tabs, bridge } = createClient();
+    tabs.applyPrefs({
+      tabOrder: ['a', 'b', 'c'],
+      tabGroups: {
+        groups: [{ id: 'g1', name: 'G', color: 'blue' }],
+        assignments: { a: 'g1', b: 'g1' },
+        collapsed: [],
+        layout: ['group:g1', 'tab:c'],
+      },
+    });
+    tabs.setGroupsSuspended(false);
+    tabs.setSessions([session('a'), session('b'), session('c')]);
+    tabs.setDrafts([{ draftId: 'd1', cwd: null }], 'd1');
+    tabs.placeDraftAfter('d1', 'b');
+    bridge.post.mockClear();
+
+    expect(tabs.adoptDraftPosition('d1', 'fresh')).toBe(true);
+    expect(bridge.post).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'setUiPref',
+      tabOrder: ['a', 'b', 'c', 'fresh'],
+      tabGroups: expect.objectContaining({
+        layout: ['group:g1', 'tab:c', 'tab:fresh'],
+      }),
+    }));
+  });
 });
 
 describe('chat tabs: activateRelative', () => {  it('moves through live sessions in tabModels order and wraps both ways', () => {

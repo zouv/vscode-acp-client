@@ -19,6 +19,13 @@ export const toolCallViewClient = `
     failed: '\\u2717'
   };
 
+  var STATUS_TITLE = {
+    pending: 'Pending \\u2014 waiting for the agent to start this tool call',
+    in_progress: 'Running \\u2014 this tool call is in progress',
+    completed: 'Completed',
+    failed: 'Failed'
+  };
+
   var KIND_LABEL = {
     read: 'Read', edit: 'Edit', delete: 'Delete', move: 'Move', search: 'Search',
     execute: 'Run', think: 'Think', fetch: 'Fetch', switch_mode: 'Mode', other: 'Tool'
@@ -916,6 +923,20 @@ export const toolCallViewClient = `
     return true;
   }
 
+  /** Status glyph plus its hover tip; the tip is rewritten wherever the glyph is. */
+  function applyStatusTip(span, status) {
+    var text = STATUS_TITLE[status] || 'Status';
+    span.title = text;
+    span.setAttribute('aria-label', text);
+  }
+
+  /** Build the status span for a fresh card head. */
+  function statusSpan(status) {
+    var span = NS.dom.el('span', 'tool-status tc-' + status, STATUS_GLYPH[status] || '\\u2022');
+    applyStatusTip(span, status);
+    return span;
+  }
+
   /** Build the DOM for a tool call. */
   function render(tool, entryId, options) {
     var el = NS.dom.el;
@@ -935,7 +956,7 @@ export const toolCallViewClient = `
     var icon = NS.icons && NS.icons.toolIcon ? NS.icons.toolIcon() : null;
     if (icon) { head.appendChild(icon); }
     head.appendChild(el('span', 'tool-caret', '\\u25b8'));
-    head.appendChild(el('span', 'tool-status tc-' + tool.status, STATUS_GLYPH[tool.status] || '\\u2022'));
+    head.appendChild(statusSpan(tool.status));
     head.appendChild(el('span', 'tool-kind', KIND_LABEL[tool.kind] || 'Tool'));
     // [CUSTOM- The agent's own tool name, when it reported one.
     applyToolName(head, tool);
@@ -1112,6 +1133,7 @@ export const toolCallViewClient = `
     if (status) {
       status.className = 'tool-status tc-' + tool.status;
       status.textContent = STATUS_GLYPH[tool.status] || '\\u2022';
+      applyStatusTip(status, tool.status);
     }
     // [CUSTOM- The kind label is patchable too: a card built from a
     // placeholder starts as "Tool" and must pick up the real kind (Read / Edit /
