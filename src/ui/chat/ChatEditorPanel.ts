@@ -33,14 +33,13 @@ export class ChatEditorPanel implements vscode.Disposable {
   }
 
   open(): void {
-    const ctx = this.context();
     if (this.panel) {
       this.panel.reveal(undefined, false);
       return;
     }
 
     // 没有聚焦会话时先挑一个，否则面板打开就是空态（用户选的行为）。
-    if (!ctx.sessionId) { this.focusMostRecentSession(); }
+    if (!this.context().sessionId) { this.focusMostRecentSession(); }
 
     const panel = vscode.window.createWebviewPanel(
       CHAT_EDITOR_VIEW_TYPE,
@@ -55,6 +54,27 @@ export class ChatEditorPanel implements vscode.Disposable {
         localResourceRoots: [this.extensionUri],
       },
     );
+    this.adopt(panel);
+    log(`${LOG_PREFIX}: editor panel opened`);
+  }
+
+  /**
+   * [CUSTOM- 窗口重载 / 关掉 IDE 再打开后，VS Code 交回它上次持久化的编辑区面板。
+   *
+   * 接管这个已经存在的 panel（不能反过来再 `createWebviewPanel`，那会多出一个标签），
+   * 然后把文档重新挂上去。会话内容不在这里恢复：宿主快照会随 `boot` 下发，
+   * 由客户端的恢复卡片 / 草稿页决定（见 arch/chat-panel-sessions.md §5.48）。
+   */
+  restore(panel: vscode.WebviewPanel): void {
+    if (this.panel) {
+      panel.dispose();
+      return;
+    }
+    this.adopt(panel);
+    log(`${LOG_PREFIX}: editor panel restored`);
+  }
+
+  private adopt(panel: vscode.WebviewPanel): void {
     this.panel = panel;
     // Tab strip icon: without it the tab falls back to a generic editor glyph.
     panel.iconPath = vscode.Uri.joinPath(this.extensionUri, 'resources', 'icon.png');
@@ -75,7 +95,6 @@ export class ChatEditorPanel implements vscode.Disposable {
     // Re-read the context: focusing a session above may have just changed it, and
     // the boot snapshot is built from whatever we hand over here.
     this.host.attachSurface(panelSurface(panel), this.context());
-    log(`${LOG_PREFIX}: editor panel opened`);
   }
 
   /**

@@ -30,7 +30,9 @@
     "codex",
     "ai"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "onWebviewPanel:vac-chat-editor"
+  ],
   "main": "./dist/extension.js",
   "contributes": {
     "viewsContainers": {

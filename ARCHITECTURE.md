@@ -103,8 +103,8 @@ ESLint flat config（`--max-warnings 0`）；**vitest** 跑纯逻辑（`src/**/*
 | `src/ui/chat/` | Chat 面板子系统（host/surface/transcript + webview）；`markdown.ts` / `content/readHighlight.ts` 管安全渲染与 Read 文件语言推断（后者纯逻辑）；`agentmap/AgentMapStore.ts` 是子 agent 注册表（纯逻辑，禁 import vscode）；`usage/ContextStats.ts` 是上下文圆环 / Tip 的统计（纯逻辑，禁 import vscode，见 `arch/chat-panel-usage.md` §5.59）；webview 右栏 Details 由 `html/client/detailPane.ts` 驱动（§5.58） | 聊天 UI / 渲染 / Agent map / 上下文用量 / 右栏 Details |
 | `src/ui/chat/shortcuts.ts` | Chat 快捷键默认值、物理键规范化、旧值修复与重复绑定校验；纯逻辑 | 改快捷键格式 / 默认值 / 冲突规则 |
 | `src/ui/chat/ChatPanelHost.ts` | 面板核心（**本仓库最大的文件，用 grep 定位、勿整读**）：记录、协议、标签、权限/表单呈现 | 面板行为 |
-| `src/ui/chat/ChatViewProvider.ts` | 侧边栏 `vac-chat`、编辑区主面板与单面板多标签 Side 的装配/销毁及主双面焦点同步（视图上唯一的消息监听器）；`reloadWebviews` 供灰屏自救 | 视图注册 / surface 归属 / 灰屏重载 |
-| `src/ui/chat/ChatEditorPanel.ts` | 编辑区主标签页（第二个 surface） | 编辑区面行为 |
+| `src/ui/chat/ChatViewProvider.ts` | 侧边栏 `vac-chat`、编辑区主面板与单面板多标签 Side 的装配/销毁及主双面焦点同步（视图上唯一的消息监听器）；注册编辑区面板的 `WebviewPanelSerializer`（Reload 后恢复）；`reloadWebviews` 供灰屏自救 | 视图注册 / surface 归属 / 灰屏重载 |
+| `src/ui/chat/ChatEditorPanel.ts` | 编辑区主标签页（第二个 surface）；`restore(panel)` 接管重载后由序列化器交回的面板 | 编辑区面行为 / 窗口重载恢复 |
 | `src/ui/chat/SideChatPanel.ts` | `vac-side-chat` 临时面板：每次打开新建 Side tab，成员/引用按 sessionId 隔离，异常只回滚本次 fork；活动 tab 右邻优先后继，源关闭批量清理其子 Side，不注册 serializer | Side 生命周期 |
 | `src/ui/SessionTreeProvider.ts` | Agents 树：agent → 会话（来源 `session/list` 或本地缓存）；刷新已合并节流（50ms） | 树结构 / 右键菜单 |
 | `src/ui/StatusBarManager.ts` | 状态栏 `$(hubot) VAC: <status>` | 状态显示 |

@@ -256,7 +256,8 @@ key 由宿主算好。
 | 不许把快照写空 | **只有"本生命周期里出现过会话"之后**才允许写空表 —— 否则重载后刚启动、一个会话都还没有的那一瞬间就会把上一次的快照抹掉（而那正是要读它的时刻）。`sawLiveSession` 就是这道闸 |
 | 端给客户端 | `pushBoot` 加两个字段：`recoverable`（`recoverableSessions()`：快照里**现在不活**的那些——活着的已经是 tab 了；已被答复过或设置为 `never` 时返回空）与 `restorePref`。一条可恢复的都没有时不带 `recoverable` |
 | 问不问 | 客户端：面板**空着**（无聚焦会话、无草稿）且设置不是 `never` 时才问。卡片的 `restore` 相位**压过 `ready`**（那张"Claude Code is ready"要让位）。设置项 `vac.restoreSessionsOnOpen`（ask/always/never，默认 ask），读写走 125 那套 `PanelPrefsIO` 注入缝 |
-| 谁让位 | 提问待决期间：①宿主 `handleConnectAgent` **跳过 createSession**（否则用户既拿到新空会话又被打扰）；②客户端 `connection === 'connected'` 那句 `startDraft()` 也跳过（草稿页会把提问顶掉）。按 `+`（draftIntent）例外 —— 那是用户明确要一张新草稿 |
+| 谁让位 | 提问待决期间：①宿主 `handleConnectAgent` **跳过 createSession**（否则用户既拿到新空会话又被打扰）；②客户端 `connection === 'connected'` 那句 `startDraft()` 也跳过（草稿页会把提问顶掉）。按 `+`（draftIntent）例外 —— 那是用户明确要一张新草稿。**2026-12-05 起没有任何可恢复会话时也不建真实会话**：连接只拉起进程，客户端开 New Session 草稿页，首条消息才 `session/new` |
+| 编辑区面板恢复 | 侧边栏视图由 VS Code 自己持久化；编辑区的 `vac-chat-editor` 是 `WebviewPanel`，必须注册 `WebviewPanelSerializer`（配 `package.json` 的 `onWebviewPanel:vac-chat-editor` 激活事件）才会在 Reload / 重开 IDE 后回来。`ChatEditorPanel.restore(panel)` 接管面板、挂监听并 `attachSurface`；会话内容仍由本节的恢复快照 / 草稿页决定，序列化器不额外建会话 |
 | 懒恢复 | 点【Restore】只做两件事：宿主把**上次聚焦的那条**现在就 `openExistingSession` 起来（面板立刻有内容），客户端把 N 条变成**本地 tab**（`tabs.ts` 的 `restoring`，形态同草稿：有 id/agent/cwd/title 但宿主里还不存在）。**其余点开才加载**（`openHistorySession … keepOthers: true`）。实测：8 个大会话若逐个 eager load，replay 是秒级到十几秒 × 8 ⇒ 这条路不能走 |
 | 恢复中的面板提示（2026-12-02） | 用户点【Restore】后，`boot.restoreChoice` 立刻 `stateCard.setRestoring(true)`；宿主不管 eager 那条 load 成功还是失败，都回 `restoreFinished { sessionId, ok, snapshot: true }`，boot 收到后置回 false。期间 `phase()` 为 `restoring`（压过 `ready`），卡片显示 "Restoring N sessions…" + 转圈、按钮与自动连接开关退场；此前这段时间卡片会滑到 "X is ready"，看起来像已经恢复完成。 |
 

@@ -10,8 +10,15 @@
 - **整体状态**：**v1.21.3 已发布**（2026-12-05，提交 `46146a2`，标签 `v1.21.3`，Release 附 `vscode-acp-client-1.21.3.vsix`）：工具卡状态圆点悬停提示、New Session 首条消息后的页签落点改按渲染顺序计算。**真机验收未做**（见「当前任务」）。v1.21.2 及更早的发布内容见 `CHANGELOG`。
 - **当前分支（必填）**：`main`。
 - **最后验证状态**（2026-12-05，发布前）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486 / 52 文件）、`npm test` ✅（真实宿主 **888 passing**）、`node scripts/check-webview-client.mjs` ✅、`sh check-docs.sh` ✅；`npm run vsix` ✅（`release/vscode-acp-client-1.21.3.vsix`，1.16 MB，sha256 `8ff2ec9c…`）。真 Chromium 验证：状态圆点 `title="Completed"`、用户真实分组布局下新页签落在末尾。
+- **增补验证**（2026-12-05，重载恢复改动）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486）、`npm test` ✅（888）；真机（Reload 后面板恢复 / 不再自动建空会话）待验收。
 
 ## 当前任务（In Progress）
+
+- **2026-12-05 窗口重载后保留编辑区 VAC Chat 面板 / 不再自动建空会话（实现与自动验证完成，待真机确认）**：
+  1. `ChatViewProvider` 注册 `vac-chat-editor` 的 `WebviewPanelSerializer`（`package.json` 补 `onWebviewPanel:vac-chat-editor` 激活事件）；`ChatEditorPanel.restore(panel)` 接管重载交回的面板、挂监听并 `attachSurface`。侧边栏视图由 VS Code 自己持久化，未改；Side 仍不恢复。
+  2. `ChatPanelHost.handleConnectAgent` 在没有活会话时不再 `createSession`：面板停在客户端 New Session 草稿页，首条消息才 `session/new`。这样 agent 历史里不再留空会话，重载后的恢复快照也不会把空标签端回来。
+  3. 测试：`chat-panel.test.ts` 两条断言改为「连接不建会话」。已跑 `npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486）、`npm test` ✅（888）。
+  4. 下一步：`npm run dev:host` 里开编辑区 VAC Chat → Reload Window，确认面板自动回来、恢复卡片 / New Session 草稿正常；再确认连接后不再出现空的 `session/new` 标签。
 
 - **2026-12-05 工具卡状态提示 / New Session 落点（已随 1.21.3 发布，待真机确认）**：
   1. `toolCallView.ts` 的 `applyStatusTip` / `statusSpan`：状态圆点带 `title` + `aria-label`（Pending / Running / Completed / Failed），状态更新时一并改写；预览页已确认 `title="Completed"` 落在 `.tool-status` 上。
@@ -39,7 +46,8 @@
 
 ## 下一步（Next Steps）
 
-1. `npm run dev:host` 验收今天的改动：工具卡状态圆点悬停有文案（Running / Completed…）；页签栏末尾 `+` 发首条消息后新页签留在末尾（分组打开时也一样）。若复现「跑到前面」，抓 `~/.vac/vac.log` 里 `[vac] draft adopt` 那一行。
+1. `npm run dev:host` 验收「Reload 后编辑区 VAC Chat 面板保留」与「连接不再自动建空会话」：开编辑区面板 → `Reload Window` → 面板应回来；恢复卡片 / New Session 草稿页正常；agent 历史里不应再新增空的 `session/new` 会话。
+2. `npm run dev:host` 验收今天的工具卡状态圆点悬停文案（Running / Completed…）；页签栏末尾 `+` 发首条消息后新页签留在末尾（分组打开时也一样）。若复现「跑到前面」，抓 `~/.vac/vac.log` 里 `[vac] draft adopt` 那一行。
 2. `npm run dev:host` 验收 v1.21.2：右键文件路径链接出现 **Copy path**（带行号复制 `path:line[-endLine]`）；点击正文链接不再让卡片跳动；置顶悬浮卡里的链接 / 文件 chip 不再触发跳转；历史抽屉只有一个目录候选时筛选 chip 仍可见、可打开 **All folders**。
 3. 按「当前任务」里 v1.21.1 / 会话页签分组 / 上下文圆环三条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
 4. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。

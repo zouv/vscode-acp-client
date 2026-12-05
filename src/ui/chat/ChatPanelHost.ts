@@ -3821,25 +3821,17 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         if (newest) {
           this.sessionManager.focusSession(newest);
         } else {
-          // [CUSTOM- 有可恢复的会话就先别建新的：面板停在空态卡片上问一句
-          // 「要不要恢复上次那几个」。用户选「开始新的」时会再发一次 connectAgent
-          // （那时快照已被丢弃），于是照旧走到下面 createSession —— 也就是"保持现在的逻辑"。
+          // [CUSTOM- 没有会话时**不要**在这里建：交给客户端开一张 New Session 草稿。
+          // 草稿页现在有完整的目录 / 额外目录 / 模型 / 模式选择器（快照来自
+          // `draft-options.json`），首条消息才 `session/new`。在这里建会话会在 agent
+          // 历史里白留一个空会话，而且重载后恢复快照会把它当成「上次开着的标签」再端回来。
+          // 有可恢复的会话时也只是先记日志：面板会停在恢复卡片上问用户。
           const recoverable = this.recoverableSessions();
           if (recoverable.length > 0) {
             log(`${LOG_PREFIX}: ${recoverable.length} session(s) are restorable — asking before creating a new one`);
-          } else {
-            // [CUSTOM- No session yet: CREATE one, and do it before reporting
-            // the phase. A draft page can never be "the same as a normal session" — images
-            // need a session to attach to, and the mode/model pickers come from the
-            // `session/new` response, so without a session there is nothing to show. The
-            // cost is a session left in the agent's history if the user connects and walks
-            // away; `session/close` does not remove it from history (058), and that is the
-            // trade the user chose over a half-usable composer.
-            await this.sessionManager.createSession(agent, { focus: true });
-            log(`${LOG_PREFIX}: ${agent} session ready in ${Date.now() - startedAt}ms`);
           }
         }
-        // [CUSTOM- 'connected' goes out AFTER the focus/creation above, and the
+        // [CUSTOM- 'connected' goes out AFTER the focus above, and the
         // order is load-bearing: the client opens a draft on 'connected' only when no
         // session is focused, so an inversion would hand the user a spare tab next to the
         // session that was just opened.

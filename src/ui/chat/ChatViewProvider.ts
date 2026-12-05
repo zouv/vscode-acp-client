@@ -5,7 +5,7 @@ import type { ElicitationBridge } from '../../handlers/ElicitationBridge';
 import type { PermissionBridge } from '../../handlers/PermissionBridge';
 import type { SessionUpdateHandler } from '../../handlers/SessionUpdateHandler';
 import { log } from '../../utils/Logger';
-import { ChatEditorPanel } from './ChatEditorPanel';
+import { ChatEditorPanel, CHAT_EDITOR_VIEW_TYPE } from './ChatEditorPanel';
 import { ChatPanelHost } from './ChatPanelHost';
 import { SideChatPanel } from './SideChatPanel';
 import type { PanelContext } from './panelContract';
@@ -42,6 +42,15 @@ export class ChatViewProvider implements vscode.WebviewViewProvider, vscode.Disp
     const syncFocus = () => this.syncFocus();
     sessionManager.on('active-session-changed', syncFocus);
     this.subscriptions.push({ dispose: () => sessionManager.off('active-session-changed', syncFocus) });
+    // [CUSTOM- 编辑区面板和侧边栏视图不同：Reload Window / 关掉 IDE 会销毁它，
+    // 除非注册了序列化器。侧边栏视图由 VS Code 自己持久化，这里只需要救编辑区那个。
+    // 配对 `package.json` 的 `onWebviewPanel:vac-chat-editor` 激活事件。
+    this.subscriptions.push(vscode.window.registerWebviewPanelSerializer(CHAT_EDITOR_VIEW_TYPE, {
+      deserializeWebviewPanel: async panel => {
+        this.host.prewarm();
+        this.editor.restore(panel);
+      },
+    }));
   }
 
   resolveWebviewView(webviewView: vscode.WebviewView): void {

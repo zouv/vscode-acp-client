@@ -3856,9 +3856,11 @@ suite('chat panel: connection phase and the auto-connect switch', () => {
     assert.deepStrictEqual(phases(harness), ['connecting']);
     await waitFor(() => phases(harness).length >= 2, 'connected');
     assert.deepStrictEqual(phases(harness), ['connecting', 'connected']);
-    // [CUSTOM- Nothing to focus ⇒ a session is created, so the composer the
-    // user gets is a real one (images, mode/model pickers all hang off a session).
-    assert.deepStrictEqual(manager.created, ['Claude Code']);
+    // [CUSTOM- Nothing to focus ⇒ no session is created here. The client opens a
+    // New Session draft on 'connected'; the first message is what creates the session.
+    // Creating one eagerly left an empty session in the agent's history, and the next
+    // reload offered that empty tab back instead of a draft.
+    assert.deepStrictEqual(manager.created, []);
   });
 
   test('a connect with a session to focus does not create another one', async () => {
@@ -6348,7 +6350,7 @@ suite('chat panel: session restore ()', () => {
     assert.deepStrictEqual(manager.closed, [], '恢复是"多开"：不许像历史选择器那样关掉聚焦的那个');
   });
 
-  test('with sessions to restore, connecting does NOT create a new one (never 时照旧建)', async () => {
+  test('connecting never creates a session — restorable or not', async () => {
     class CountingManager extends SessionManager {
       readonly created: string[] = [];
       override async ensureConnected(agentName: string): Promise<ConnectionInfo> {
@@ -6377,7 +6379,7 @@ suite('chat panel: session restore ()', () => {
     await waitFor(() => first.surface.sent.some(m => m.type === 'connection' && m.state === 'connected'), 'connected');
     assert.deepStrictEqual(asking.created, [], '有可恢复的会话 ⇒ 先问用户，别当场建一个新的');
 
-    // never：用户说了不要那些 tab ⇒ 回到"保持现在的逻辑"（照建）
+    // never：用户说了不要那些 tab ⇒ 也不建真实会话，交给客户端开草稿。
     const neverMemento = new FakeMemento();
     await seed(neverMemento);
     let following!: CountingManager;
@@ -6387,7 +6389,7 @@ suite('chat panel: session restore ()', () => {
     }, new StubPrefs(false, 'never'), {}, neverMemento);
     second.host.onMessage({ type: 'connectAgent' });
     await waitFor(() => second.surface.sent.some(m => m.type === 'connection' && m.state === 'connected'), 'connected (never)');
-    assert.deepStrictEqual(following.created, ['Claude Code'], '设置 never ⇒ 不问、照旧建一个');
+    assert.deepStrictEqual(following.created, [], '设置 never 也不建空会话：草稿页负责首条消息');
   });
 
   test('dismiss / forget / setRestorePref 三条都落地', async () => {
