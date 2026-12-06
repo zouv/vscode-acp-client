@@ -7,14 +7,14 @@
 ## 状态快照
 
 - **最近更新**：2026-12-06
-- **整体状态**：**v1.21.4 已发布**（2026-12-05）：Reload / 重开 IDE 后恢复编辑区 VAC Chat 面板；连接不再自动创建空会话，改为 New Session 草稿页。**真机验收未做**（见「当前任务」）。v1.21.3 及更早的发布内容见 `CHANGELOG`。
+- **整体状态**：**v1.21.5 已发布**（2026-12-06）：`/` 命令弹层搜索框（名称命中优先、自动选中首项）、选中命令在光标处插入；文件链接改用 `vscode.open`，遵循编辑器关联。**真机验收未做**（见「当前任务」）。v1.21.4 及更早的发布内容见 `CHANGELOG`。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-12-06，斜杠搜索 / 光标插入 / openFile 修复后）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486 / 52 文件）、`npm test` ✅（真实宿主 **891 passing**，新增 3 条斜杠测试；本机 shell 带 `ELECTRON_RUN_AS_NODE=1` 时需 `env -u ELECTRON_RUN_AS_NODE npm test`）、`node scripts/check-webview-client.mjs` ✅、`sh check-docs.sh` ✅。真机（Reload 后面板恢复 / 不再自动建空会话 / 斜杠搜索与光标插入 / MPE 关联）待验收。
+- **最后验证状态**（2026-12-06，斜杠搜索 / 光标插入 / openFile 修复后）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486 / 52 文件）、`npm test` ✅（真实宿主 **891 passing**，新增 3 条斜杠测试；本机 shell 带 `ELECTRON_RUN_AS_NODE=1` 时需 `env -u ELECTRON_RUN_AS_NODE npm test`）、`node scripts/check-webview-client.mjs` ✅、`sh check-docs.sh` ✅；`npm run vsix` ✅（`release/vscode-acp-client-1.21.5.vsix`，1.16 MB，sha256 `64851acb…3e62a8`）。真机（Reload 后面板恢复 / 不再自动建空会话 / 斜杠搜索与光标插入 / MPE 关联）待验收。
 
 ## 当前任务（In Progress）
 
-- **2026-12-06 `/` 命令弹层：搜索栏 + 光标处插入；`openFile` 遵循编辑器关联**：
-  - 状态：实现与自动验证完成（`npm test` 891 passing），待真机验收。
+- **2026-12-06 `/` 命令弹层：搜索栏 + 光标处插入；`openFile` 遵循编辑器关联（已随 1.21.5 发布，待真机确认）**：
+  - 状态：实现与自动验证完成（`npm test` 891 passing），已发布 1.21.5；真机验收未做。
   - 已实现：① `/` 按钮打开列表时显示 `.slash-search`，按 name / description / inputHint 过滤；名称命中排在描述命中前，并自动选中首个匹配项；直接在输入框打 `/query` 时搜索框隐藏，仍由 textarea 过滤。② `openSlash()` 记下光标/选区，`acceptSlash()` 用 `insertSlashAt()` 插回原位，不再清空输入框。③ `ChatPanelHost.handleOpenFile` 改用 `vscode.open`，遵循 `workbench.editorAssociations`；文本编辑器仍框选行区间，自定义编辑器无 TextEditor 时只打开。
   - 真机验收点：有正文/光标在中间时点 `/` 选命令 → 两侧保留、光标落在命令后；搜索框能过滤；MPE 关联下点 `.md` 链接按 Preview 打开。对应 `docs/03-验收清单.md` #267–#270。
   - 下一步：`npm run dev:host` 按上述四点验收；通过后把本条从「当前任务」清掉。
