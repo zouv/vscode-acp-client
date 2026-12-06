@@ -546,7 +546,7 @@ function driver() {
     try {
       NS.tabs.init();
       var prow = function (id, title, over) {
-        var base = { sessionId: id, agentName: 'Claude Code', title: title, cwd: 'd:/work/ai-vibe-creator',
+        var base = { sessionId: id, agentName: 'Claude Code', title: title, cwd: 'd:/work/vac-demo',
           createdAt: '', loading: false, running: false, unread: false, waiting: false };
         for (var k in over) { if (Object.prototype.hasOwnProperty.call(over, k)) { base[k] = over[k]; } }
         return base;
@@ -978,7 +978,7 @@ function driver() {
       fields: [
         { name: 'question_0', kind: 'select', title: '功能位置',
           options: [
-            { value: 'in-repo', title: '就在当前项目（ai-vibe-creator）', description: '和现有脚本放在一起，共用一套配置。',
+            { value: 'in-repo', title: '就在当前项目', description: '和现有脚本放在一起，共用一套配置。',
               // [CUSTOM-231 选项预览：adapter 把 preview 放在选项的 _meta 里，宿主读出来放进
               // options[].preview。这里照抄它的形状（多行 + 对齐的 ASCII 框图）——
               // white-space: pre 一旦失效，这张图立刻会散架，所以它同时是那条样式的试纸。

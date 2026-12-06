@@ -120,7 +120,7 @@
 **把这类消息放到守卫之后 = 它们会被全部丢弃。**
 这不是理论风险：Phase 2 的 `renderMarkdown` 就被放在了守卫之后，导致 markdown 渲染整条链失效
 （助手气泡只显示原始 markdown 文本，代码块/复制按钮/链接全都没有），而所有自动化检查都是绿的——
-因为 tsc/lint/webpack 都看不到「消息被运行时守卫丢掉」。见 `CUSTOM-20260923-012`。
+因为 tsc/lint/esbuild 都看不到「消息被运行时守卫丢掉」。见 `docs/pitfalls.md` #33。
 
 **规则三：surface 归属必须与会话归属同时成立。**
 `canSurfaceAccess(from, sessionId)` 要求主 surface 只能操作非 Side，Side 只能操作 `surfaceFocused['side']` 绑定的 Side；

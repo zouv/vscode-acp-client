@@ -22,7 +22,7 @@
 | 控制面 RPC 排队 | `AgentConnector.enqueue()` | new/load/resume/fork/close/delete 等控制面调用串行，**prompt 不排**；每任务截止后队列前进；认证弹框在队列外（`withAuthRetry` 包 `enqueue`，不反过来） |
 | 修 Windows 启动参数 / `%` 展开 / PATH 大小写 | `launchCommand()` + `TerminalCommand.resolveWindowsCommand` / `cmdShimCommandLine` / `mergeEnv` | 不再 `shell:true`；含 `%`、`"`、换行的参数对 `.cmd` 垫片直接报错 |
 
-### 2.2 协议与握手（`src/core/ConnectionManager.ts`；超时/恢复见 [分册](arch/connection-lifecycle.md)）
+### 2.2 协议与握手（`src/core/ConnectionManager.ts`；超时/恢复见 [分册](connection-lifecycle.md)）
 
 | 我要改的东西 | 关键函数 / 锚点 | 备注 |
 |---|---|---|

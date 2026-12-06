@@ -209,7 +209,7 @@ export function toContentView(block: ContentBlock | null | undefined): ContentBl
 // 于是**实时路径靠巧合是对的**。而 `session/load` 的 replay 是**单块真切正文、前面没有空白** ⇒
 // 记录直接被丢 —— 表现就是"重开会话后助手正文与推理块全部消失，而用户消息和工具记录还在"。
 //
-// 判据无法靠类型/ lint / webpack / 客户端脚本校验发现：名字与实现相反时，
+// 判据无法靠类型/ lint / esbuild / 客户端脚本校验发现：名字与实现相反时，
 // 读代码的人会相信名字。（同族问题见 pitfalls #19：同一份知识存了两份。）
 // 因此 `src/test/chat-panel.test.ts` 现在用真实 replay 夹具钉住这条路径的行为。
 const BLANK_CODES = new Set([0x200b, 0x200c, 0x200d, 0x2060, 0xfeff]);

@@ -239,7 +239,7 @@ export interface EntryPatch {
   // `ContentEntry.blocks`）。原先这里叫 `plan` / `content`，而客户端 `PATCH_KEYS` 抄的也是
   // 这两个名字，于是 patch 被写进 `entry.plan`，而渲染函数读的是 `entry.entries` ——
   // 更新**静默丢弃**（客户端 `patch()` 对未知键不报错），表现为 plan 卡永远停在第一次快照。
-  // tsc / lint / webpack / check-webview-client 都看不见这类错位，所以这里刻意用与记录
+  // tsc / lint / esbuild / check-webview-client 都看不见这类错位，所以这里刻意用与记录
   // 一样的名字，让「抄错名字」在阅读时就能被发现。
   /** Replacement plan entries (ACP `plan` updates replace the whole list). */
   entries?: PlanEntry[];

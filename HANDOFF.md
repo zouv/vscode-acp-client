@@ -6,10 +6,10 @@
 
 ## 状态快照
 
-- **最近更新**：2026-12-05
+- **最近更新**：2026-12-06
 - **整体状态**：**v1.21.4 已发布**（2026-12-05）：Reload / 重开 IDE 后恢复编辑区 VAC Chat 面板；连接不再自动创建空会话，改为 New Session 草稿页。**真机验收未做**（见「当前任务」）。v1.21.3 及更早的发布内容见 `CHANGELOG`。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-12-05，发布前）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486 / 52 文件）、`npm test` ✅（真实宿主 **888 passing**）、`node scripts/check-webview-client.mjs` ✅、`sh check-docs.sh` ✅；`npm run vsix` ✅（`release/vscode-acp-client-1.21.4.vsix`）。真机（Reload 后面板恢复 / 不再自动建空会话）待验收。
+- **最后验证状态**（2026-12-06，文档去痕 / 漂移修正后）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486 / 52 文件）、`npm test` ✅（真实宿主 **888 passing**；本机 shell 带 `ELECTRON_RUN_AS_NODE=1` 时需 `env -u ELECTRON_RUN_AS_NODE npm test`）、`node scripts/check-webview-client.mjs` ✅、`sh check-docs.sh` ✅。真机（Reload 后面板恢复 / 不再自动建空会话）待验收。
 
 ## 当前任务（In Progress）
 
@@ -33,7 +33,7 @@
   - 已实现：未分组页签在前、分组段（组徽标 + 成员）随后；点击组图标收起/展开；收起活动组后焦点回退；右键页签的 **Group** 一级菜单（新建/移动/移出在二级）；右键组图标改名 / **Color** 二级菜单（带颜色块）/ 删除（可勾选同时关闭会话，默认不勾）；组图标拖动排序；页签跨组拖动或拖出为未分组；恢复提问期间隐藏分组图标（Restore 恢复 / New session 丢弃）；组定义、归属与收起状态存 `UiPrefs.tabGroups`。
   - 同时：页签拖动不再有跟随鼠标的浮影（源页签淡化 + 插入线 / 目标组高亮）；右键菜单加分隔线；Markdown 链接右键可 **Copy link address**。
   - 真机验收点：① 分组段底色/底线/徽标（浅色 + 深色）；② 收起/展开与焦点回退；③ Group 二级菜单新建/移动/移出；④ 组图标 Color 二级菜单颜色块与生效；⑤ Delete Group 勾选关闭会话；⑥ 拖动页签跨组/拖出/组内排序；⑦ 拖动组图标排序；⑧ 恢复卡片出现时无分组图标，Restore 后恢复、New session 后丢弃；⑨ 拖动时无跟随鼠标的浮影；⑩ 菜单分隔线与链接 Copy。
-  - 设计参考：`D:/Git/zgame/zgame_ai_coding/ai-gather/ux-ui-design-standards/docs/modules/06-grouped-tab-strip/README.md`（只取群组模式）。
+  - 设计参考：内部设计规范中的 Grouped Tab Strip 模块（只取群组模式）。
 - **上下文圆环点击恢复 + 点击反馈（2026-12-03）**：悬停预览保留；点击钉住/再点关闭；点击时圆环脉冲反馈，面板打开期间保留底色。待真机确认观感。
 
 > 更早的验收细节见 `docs/03-验收清单.md`；更早的会话记录查 git log。
@@ -46,9 +46,9 @@
 
 1. `npm run dev:host` 验收「Reload 后编辑区 VAC Chat 面板保留」与「连接不再自动建空会话」：开编辑区面板 → `Reload Window` → 面板应回来；恢复卡片 / New Session 草稿页正常；agent 历史里不应再新增空的 `session/new` 会话。
 2. `npm run dev:host` 验收今天的工具卡状态圆点悬停文案（Running / Completed…）；页签栏末尾 `+` 发首条消息后新页签留在末尾（分组打开时也一样）。若复现「跑到前面」，抓 `~/.vac/vac.log` 里 `[vac] draft adopt` 那一行。
-2. `npm run dev:host` 验收 v1.21.2：右键文件路径链接出现 **Copy path**（带行号复制 `path:line[-endLine]`）；点击正文链接不再让卡片跳动；置顶悬浮卡里的链接 / 文件 chip 不再触发跳转；历史抽屉只有一个目录候选时筛选 chip 仍可见、可打开 **All folders**。
-3. 按「当前任务」里 v1.21.1 / 会话页签分组 / 上下文圆环三条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
-4. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
+3. `npm run dev:host` 验收 v1.21.2：右键文件路径链接出现 **Copy path**（带行号复制 `path:line[-endLine]`）；点击正文链接不再让卡片跳动；置顶悬浮卡里的链接 / 文件 chip 不再触发跳转；历史抽屉只有一个目录候选时筛选 chip 仍可见、可打开 **All folders**。
+4. 按「当前任务」里 v1.21.1 / 会话页签分组 / 上下文圆环三条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
+5. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
 
 ## 如何运行 / 测试（Quick Verify）
 
@@ -61,6 +61,7 @@
 
 ## 关键决策记录（仍未过时）
 
+- **文档去痕边界（2026-12-06）**：只清理工作区里的历史仓库具名、旧路径与旧命名空间；**不改写 git 历史**（彻底无痕暂不做）。历史坑点条目保留中性表述，不删除。
 - **继续走 ACP**：不用 Anthropic 专有 SDK；当前只接 Claude 与 Codex。
 - **agent 差异集中在 `agents/AgentProfile.ts`**：UI 需要的差异按 kind 取（`transcriptStore` / `nesting` / `messageFork` / `customModels`），**不按配置名判断**；能力位随 `SessionMeta` 下发。
 - **消息级 fork 是 ACP 的 AIR 扩展**：`_meta.jetbrains.air.fork`（`version: 1` + `messageId`），Claude 与 codex-acp 都认；`messageFork=false` 的 agent 保留菜单但提示不支持，宿主同时拒绝。

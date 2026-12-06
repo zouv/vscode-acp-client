@@ -44,10 +44,15 @@ suite('extension', () => {
     }
   });
 
-  test('rejects commands from the legacy namespace', async () => {
-    const registered = new Set(await vscode.commands.getCommands(true));
-    assert.ok(!registered.has('acp.connectAgent'), 'the acp.* namespace must not be re-exported');
-    assert.ok(!registered.has('acpc.connectAgent'), 'the acpc.* namespace must not be re-exported');
+  test('contributes only vac.* commands', () => {
+    const extension = vscode.extensions.getExtension(EXTENSION_ID);
+    assert.ok(extension, `extension ${EXTENSION_ID} is not present`);
+    const contributed = (extension.packageJSON as { contributes?: { commands?: { command: string }[] } })
+      .contributes?.commands ?? [];
+    assert.ok(contributed.length > 0, 'no commands are contributed');
+    for (const { command } of contributed) {
+      assert.ok(command.startsWith('vac.'), `${command} must use the vac.* namespace`);
+    }
   });
 
   test('declares the documented settings', () => {

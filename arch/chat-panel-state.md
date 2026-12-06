@@ -134,7 +134,7 @@ adapter 的私有标记 `_meta."_claude/origin".kind = "task-notification"`）�
 | `chat-panel: client(info): build …` | 客户端 boot 第一条日志（`html/client/boot.ts`） | 这个 webview **实际拿到**的文档带的是哪个指纹 |
 
 指纹形如 `v0.2.0-custom.6·2819d85-dirty·2026-10-02T13:45:07.598Z·9f3e1a2b4c5d(2110432B)`：
-版本号（`package.json`）+ git 短 sha（打包时由 `webpack.config.js` 的 DefinePlugin 注入，工作区不干净会带 `-dirty`）
+版本号（`package.json`）+ git 短 sha（打包时由 `scripts/build.mjs` 的 esbuild `define` 注入，工作区不干净会带 `-dirty`）
 + 打包时间 + **打包产物 sha256 前 12 位与字节数**。最后一项是唯一真正识别代码的：同一版本编两次只有它不同。
 算法与兜底都在 [`src/utils/BuildInfo.ts`](../src/utils/BuildInfo.ts)（**刻意不 import vscode**，
 因为无头预览与单测会在裸 node 下 require 它；任何一步失败只退化成 `unknown`，绝不抛）。

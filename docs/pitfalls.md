@@ -4,66 +4,62 @@
 > 避免重复踩坑。每条写清：现象 → 根因 → 解法 → 验证方式。
 >
 > **读的时候注意**：条目按日期累积。2026-10-12（M1 独立化）之前的条目来自早期开发阶段——
-> 其中的 `acpc.*` 即今天的 `vac.*`，而 `webpack` 构建、`src/ui/ChatWebviewProvider.ts`（旧面板）、
-> `CUSTOMIZATIONS/` 账本等**已随 M1 删除**；这类标识符一律按历史记录读，不要照着做。
+> 当时的命名空间、构建方式与面板实现现已全部替换；这类标识符一律按历史记录读，不要照着做。
 >
 > **维护铁律**：每解决一个"反复折腾才定位到"的问题，就来这里加一条（一次没定位到就解决的不算坑）。
 > 配套：代码位置反查见 [`../ARCHITECTURE.md`](../ARCHITECTURE.md)。
 
 ---
 
-## 1. 基线仓库没有任何版本 tag → "按 tag 定基线"的机制直接失效
+## 1. 目标仓库没有任何版本 tag → "按 tag 定基线"的机制直接失效
 
 - **日期**：2026-09-23（初始配置）
-- **现象**：照搬移植来的初始化脚本（`git tag -l "v*" --sort=-v:refname | head -1` 取最新 tag 作为
-  vendor 基线）会拿到**空字符串**；`registry.md` 的 `current_upstream_version` 无值可填，
-  `vendor/vX.Y.x` 分支名 fallback 逻辑也失去意义。
-- **根因**：作为移植基线的那个仓库从建仓至今**从未打过 tag**，只有 `main` 分支。
+- **现象**：照搬来的初始化脚本（`git tag -l "v*" --sort=-v:refname | head -1` 取最新 tag 作为
+  基线）会拿到**空字符串**；版本字段无值可填，按 `vX.Y.x` 建分支的 fallback 逻辑也失去意义。
+- **根因**：目标仓库从建仓至今**从未打过 tag**，只有 `main` 分支。
   整套机制建立在该仓库有稳定 tag 的假设上。
 - **解法**：
-  1. vendor 基线分支固定为 **`vendor/main`**（不再按 `vX.Y.x` 建线）；
-  2. `current_upstream_version` 取**基线 `package.json` 的 `version` 字段**（如 `0.2.0`）——
+  1. 基线分支固定为 **`main`**（不再按 `vX.Y.x` 建线）；
+  2. 版本字段取**基线 `package.json` 的 `version` 字段**（如 `0.2.0`）——
      它只表达语义版本，**不足以定位代码**；
-  3. 唯一定位靠 `current_upstream_commit`（基线 `main` 的 commit hash），两者必须同时准确。
-- **教训**：跨仓库移植一套机制前，**先用 `git ls-remote --tags <repo>` 验证机制依赖的前提**
+  3. 唯一定位靠基线 `main` 的 commit hash，两者必须同时准确。
+- **教训**：跨仓库复用一套机制前，**先用 `git ls-remote --tags <repo>` 验证机制依赖的前提**
   （有没有 tag、有没有 release、默认分支叫什么），别假设另一个仓库的约定成立。
-- **验证**：`git rev-parse upstream/main` 与 registry frontmatter 一致；
-  `pwsh scripts/init-repo.ps1` 可重复执行不报错。
+- **验证**：`git rev-parse upstream/main` 与登记信息一致。
 
 ## 2. 命令 id / 视图 id / 配置键是**全局命名空间** → 改 publisher 不足以让两个扩展并存
 
-- **日期**：2026-09-23（初始配置，CUSTOM-20260923-001）
+- **日期**：2026-09-23（初始配置）
 - **现象**：改掉 `package.json` 的 `publisher`/`name`（扩展 id 换成别的）后，
-  与另一个同样提供 ACP 客户端、且沿用了 `acp.*` 命名空间的扩展同时安装仍然冲突：
+  与安装的另一份 ACP 客户端扩展同时存在时仍然冲突：
   命令面板出现重复命令、开发者工具报 command already exists、配置项互相覆盖。
 - **根因**：VS Code 的 **command id、view id、viewContainer id、configuration section key**
   都在**整个 IDE 实例内全局唯一**，与"哪个扩展贡献的"无关。扩展 id 只决定扩展身份，不决定这些命名空间。
-  旧实现用了 `acp.*` 前缀，原样沿用就必然撞车。
-- **解法**：全量重命名 `acp.*` → `vac.*`，覆盖：
+  早期实现沿用了与另一份扩展相同的命令/配置前缀，原样沿用就必然撞车。
+- **解法**：把全部全局标识符统一到 `vac.*` 前缀，覆盖：
   - `package.json`：21 个命令 id、视图容器 id、
     视图 id（`vac-sessions`/`vac-chat`）、配置段（`vac.agents` 等 4 项）、上下文键（`vac.turnInProgress`）
-  - `src/`：`registerCommand` / `executeCommand` 的字符串字面量、`getConfiguration('acp')`、
+  - `src/`：`registerCommand` / `executeCommand` 的字符串字面量、`getConfiguration('vac')`、
     `createTreeView` / `viewType`、`createOutputChannel` 的名称
-  - `package.json` 的 `contributes.menus.*.when` 里 `view == acp-sessions` 这类**长字符串内的片段**
+  - `package.json` 的 `contributes.menus.*.when` 里 `view == vac-sessions` 这类**长字符串内的片段**
 - **教训**：
   1. **TypeScript 编译器不检查字符串字面量**——`npm run compile` 全绿**不代表改干净了**，
      必须 `grep -rn` 反向复核残留；
   2. 改造一个 VS Code 扩展前，第一件事是列出它占用的**全局命名空间清单**，而不是先改 publisher。
-- **验证**：`grep -rn "acp\.\|acp-sessions\|acp-chat" src/ package.json` 无（非故意保留的）残留；
-  两个扩展同时安装后控制台无冲突告警。详见 CUSTOM-20260923-001。
+- **验证**：`grep -rn` 反向复核无旧前缀残留；两个扩展同时安装后控制台无冲突告警。
 
 ## 3. 批量替换的模式边界：太紧会漏、太松会误伤（同一类错误，两个方向都踩过）
 
-- **日期**：2026-09-23（做坑点 2 的重命名时踩到"太紧"；做 007 的 `sh`→`bash` 时踩到"太松"）
-- **现象（太紧→漏）**：用 `s/"acp-sessions"/"vac-sessions"/g` 批量替换，`package.json` 里
-  `"id": "acp-sessions"` 改成功了，但 `"when": "view == acp-sessions"` 里的 `acp-sessions`
+- **日期**：2026-09-23（做坑点 2 的重命名时踩到"太紧"；做脚本迁移的 `sh`→`bash` 时踩到"太松"）
+- **现象（太紧→漏）**：用 `s/"old-sessions"/"vac-sessions"/g` 批量替换，`package.json` 里
+  `"id": "old-sessions"` 改成功了，但 `"when": "view == old-sessions"` 里的 `old-sessions`
   **原封不动**——渲染出的菜单条件全部失效。
 - **现象（太松→误伤）**：用 `s|sh scripts/|bash scripts/|g` 批量替换，
   模式的 `sh` 子串匹配到了 `pw**sh** scripts/`，把 4 处 `pwsh` 改成了 **`pwbash`**。
 - **根因**：两者是同一个问题的两面——**模式没锚定到词/引号的边界**。
   太紧时（带引号）匹配不到长字符串内的片段；太松时（裸 `sh`）会咬进别的单词里。
 - **解法**：
-  - 太紧 → 对长字符串内的片段补独立模式（`s/== acp-sessions/== vac-sessions/g`），
+  - 太紧 → 对长字符串内的片段补独立模式（`s/== old-sessions/== vac-sessions/g`），
     或一开始就用**不带引号边界的词形模式**；
   - 太松 → 加左边界，例如 `s|\bsh scripts/|bash ...|g`，
     或用 `([^a-z]|^)sh ` 之类避免咬进 `pwsh`。
@@ -71,24 +67,24 @@
   1. 批量重命名/替换必须**双向验证**——正向确认替换发生，**反向 grep 确认没有残留**；
   2. 还要**同时 grep 被误伤的目标**（本次若没顺手查 `pwbash`，`pwsh` 调用说明就被悄悄改坏了）；
   3. 写完 sed 别只看"改了多少处"，要 `git diff` 扫一眼**改动内容**是否符合预期。
-- **验证**：`grep -rn "== acp-" src/ package.json` 为空；`grep -rn "pwbash"` 为空。
+- **验证**：`grep -rn "== old-" src/ package.json` 为空；`grep -rn "pwbash"` 为空。
 
-## 4. 两处 `acp.` 是**扩展内作用域**，不该跟着重命名
+## 4. 两处旧命名空间是**扩展内作用域**，不该跟着重命名
 
 - **日期**：2026-09-23（做坑点 2 的重命名时识别出）
-- **现象**：无脑全量替换 `acp.` → `vac.` 会把两处**不该改**的地方一起改掉：
-  1. `src/core/SessionHistoryStore.ts` 的 `const STATE_KEY = 'acp.sessionHistory.v1'`
-  2. `src/core/ConnectionManager.ts` 的 `clientInfo.name = 'vscode-acp-client'`
+- **现象**：无脑全量替换旧前缀 → `vac.` 会把两处**不该改**的地方一起改掉：
+  1. `src/core/SessionHistoryStore.ts` 的 `STATE_KEY`（Memento key）
+  2. `src/core/ConnectionManager.ts` 的 `clientInfo.name`（协议元数据）
 - **根因**：
   1. `STATE_KEY` 是 `workspaceState` 的 **Memento key**，作用域是**当前扩展自己**，
      不与其它扩展冲突；**改了它 = 既有用户的会话历史全部读不出来（等于丢失）**。
   2. `clientInfo.name` 是 ACP `initialize` 握手时**上报给 agent 的客户端标识**，属协议元数据，
      不参与 VS Code 命名空间，改不改都不冲突。
-- **解法**：两者**保持原值**，并在 `architecture.md §4` 明确写"故意保留，勿顺手修"。
+- **解法**：两者**保持原值**，并在架构文档里记录"故意保留，勿顺手修"（该结论随后被 M1 的迁移取代，见下）。
 - **教训**：重命名前先分清两类字符串——
   **全局可冲突标识符**（必须改）vs **扩展内作用域 / 协议元数据**（不该改）。
   判断标准：这个字符串会不会被**别的扩展**在同一命名空间里也用？会 → 改；不会 → 别动。
-- **验证**：改完后 `grep -n "STATE_KEY" src/core/SessionHistoryStore.ts` 仍为 `'acp.sessionHistory.v1'`。
+- **验证**：改完后 `grep -n "STATE_KEY" src/core/SessionHistoryStore.ts` 确认它仍保持扩展内作用域。
 - **⚠️ 更正（2026-10-12，M1 独立化）**：上面那条「保持原值」的结论**已作废**。M1 把命名空间整体迁移，
   `src/core/SessionHistoryStore.ts:18` 现为 `STATE_KEY = 'vac.sessionHistory.v1'`；
   键名随扩展走，改名即"既有用户的会话历史读不出来"，这一点已作为方案的一部分被接受。
@@ -99,7 +95,7 @@
 ## 5. `vac.turnInProgress` 上下文键从未 `setContext` → Escape 取消是死绑定
 
 - **日期**：2026-09-23（初始配置扫描时发现，**尚未修复**）
-- **现象**：`package.json` 里两处依赖 `vac.turnInProgress`（改名前的 `acp.turnInProgress`）：
+- **现象**：`package.json` 里两处依赖 `vac.turnInProgress`（改名前的旧前缀）：
   - `keybindings`：`escape` → `vac.cancelTurn`，条件是 `when: vac.turnInProgress`
   - `menus.view/title`：取消按钮的可见性条件 `view == vac-chat && vac.turnInProgress`
 
@@ -109,7 +105,7 @@
   `vscode.commands.executeCommand('setContext', 'vac.turnInProgress', <bool>)`。
 - **解法**：**本次未修**（超出"初始配置"范围）。修复方向：在 `SessionManager` 的
   `promptStart`/`promptEnd`（或对应事件）回调里设置该上下文键，与
-  `ChatWebviewProvider` 的 `promptStart`/`promptEnd` 消息同源。
+  聊天面板的 `promptStart`/`promptEnd` 消息同源。
 - **教训**：`when` 子句里引用的每个上下文键，都要 `grep setContext` 确认有 setter；
   贡献点的"声明"和"实现"分处两个文件，很容易只有一半。
 - **验证**（修复后）：发一条消息，确认取消按钮出现且 Escape 能中断当前轮次。
@@ -218,8 +214,8 @@
   ```
 - **根因**：**299 MB 不可能 12 秒下完**——"Downloaded" 是假的，**解压静默失败**，
   所以 Electron 二进制根本不存在。属 `@vscode/test-electron` 在 macOS arm64 runner 上的工具链问题。
-- **关键证据（决定了"不该自己修"）**：查基线仓库的 CI 历史——
-  `gh run list -R <基线仓库>` 里**没有一次成功**，全是 `failure` / `action_required`。
+- **关键证据（决定了"不该自己修"）**：查早期仓库的 CI 历史——
+  `gh run list -R <repo>` 里**没有一次成功**，全是 `failure` / `action_required`。
   说明这是既有问题，不是本仓库引入的，也不该由本仓库去修。
 - **解法**：**不修**。macOS 上仍然跑机制自检与打包（跨平台自检覆盖必须保留——
   正是它在 macOS 上抓出了 #8 的 bash 3.2 问题），只跳过启动 VS Code 的测试步骤：
@@ -229,7 +225,7 @@
   ```
   等工具链修好后再放开。
 - **教训**：
-  1. **CI 红了先分清"谁的问题"**——查基线仓库的 CI 历史（`gh run list -R <repo>`）是一分钟的事，
+  1. **CI 红了先分清"谁的问题"**——查早期仓库的 CI 历史（`gh run list -R <repo>`）是一分钟的事，
      能立刻区分"我引入的"与"既有的"，避免一头扎进去修不属于自己的坑；
   2. **不要用 `continue-on-error` 掩盖**——那会让 build 显示绿、实际有失败，掩盖真问题。
      要用显式的 `if` 跳过 + 注释写清楚原因与证据；
@@ -262,7 +258,7 @@
   //                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   //                              同时列出未跟踪文件；--exclude-standard 仍遵守 .gitignore
   ```
-  与 `acp-record-change` skill 里枚举改动文件用的正是同一组参数。
+  与改动枚举脚本用的正是同一组参数。
 - **教训**：
   1. **检查器"通过"不等于"检查过了"**——要问一句「它到底扫了哪些文件？数量对不对？」。
      本次是靠**直接读字节**（node 遍历 CRLF/LF 计数）才戳破的，`--check` 的绿色输出完全不可信；
@@ -302,7 +298,7 @@
   只认单引号和中文引号。
 - **复发记录 2（2026-10-09，CUSTOM-20261009-218）："转义"这条路也是不通的。** 写一条匹配
   三反引号围栏的正则，注释与正则里都需要那个字符，于是把它写成 `\``（JS 层面合法：模板串里的
-  转义反引号确实不会终止字符串）。`tsc` 与 webpack **都不报错**，而 `check-webview-client.mjs`
+  转义反引号确实不会终止字符串）。`tsc` 与 esbuild **都不报错**，而 `check-webview-client.mjs`
   照样指名报 `[BACKTICK] …模板体内出现反引号，字符串会在此提前终止` —— 它的判据是"模板体里
   **不许出现这个字符**"，不看它前面有没有反斜杠（`preview-records.mjs` 的自检同理）。
   正解是**根本不写出这个字符**：`String.fromCharCode(96, 96, 96)` 拼出围栏字面量
@@ -434,7 +430,7 @@
   ```
   位置在 `src/ui/chat/html/styles.ts` 的 `<style>` 顶部，注释里写明了"不要删"的理由。
   **不需要改任何 JS**——现有的 `.hidden = true/false` 赋值在规则生效后就是对的。
-- **为什么静态检查完全看不出来**：tsc / ESLint / webpack / 单元测试都不模拟 CSS 层叠。
+- **为什么静态检查完全看不出来**：tsc / ESLint / esbuild / 单元测试都不模拟 CSS 层叠。
   「作者样式覆盖 UA 样式」是**只有真实渲染才会暴露**的行为。
   **这是"静态检查全绿 ≠ 界面能用"的典型样本**——本次首跑一共只发现这一个 bug，
   而它是一个纯 CSS 层叠问题。
@@ -582,7 +578,7 @@
 - **教训**：
   1. **替换型 patch 的键名必须与被替换的字段名逐字相同。** 记录字段叫 `entries` 就写 `entries`，
      不要为了"更贴协议"另起一个名字——两层各叫各的，错位只是时间问题。
-  2. **这是字符串字面量错配，编译器不检查。** `tsc` / `eslint` / webpack / `check-webview-client.mjs`
+  2. **这是字符串字面量错配，编译器不检查。** `tsc` / `eslint` / esbuild / `check-webview-client.mjs`
      **全都看不见**（同 pitfall #2、#4 的家族）。改协议字段名时唯一可靠的办法是 `grep` 出全部消费点
      逐一对照（本次即 `types.ts` / `TranscriptStore.patch` / `ChatPanelHost` 的 plan 分支 /
      客户端 `PATCH_KEYS` 四处）。
