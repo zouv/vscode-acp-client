@@ -24,4 +24,4 @@
 | 两个动作 | `/compact` = `sendPrompt` 发文本（轮次进行中禁用，宿主会拒绝第二个 prompt）；「Usage dashboard ↗」= 非会话作用域的 `openDashboard` 消息 → `vac-dashboard.focus`。 |
 | 恢复会话 / 重启 | `ContextStats` 是宿主内存态，重启或重开历史后 `turns/history` 从 0 开始（Tip 只描述本窗口观察到的部分），不伪造历史。 |
 | Tip 贴圆环（2026-11-12 修复） | 面板不按 `.composer-inner` 的 `right:0` 对齐整卡，而是在打开时量圆环与定位祖先的 rect：`right = 祖先右缘 − 圆环右缘`、`bottom = 祖先底边 − 圆环顶 + 6px`（`positionTip`）。窗口 resize / 输入卡高度变化（ResizeObserver）重算；rect 全 0（未布局）时保留 CSS 回退。 |
-| 斜杠面板只看第一行（2026-11-12 修复） | `currentQuery` 只读 **第一行**（多行草稿下面有空格不再让面板弹不出来）；光标不在第一行时不弹；光标恰在 `/` 之后（`selectionStart === 1`）时显示全部命令。`acceptSlash` 只替换第一行，保留其余行。 |
+| 斜杠面板只看第一行（2026-11-12 修复） | `currentQuery` 只读 **第一行**（多行草稿下面有空格不再让面板弹不出来）；光标不在第一行时不弹；光标恰在 `/` 之后（`selectionStart === 1`）时显示全部命令。`acceptSlash` 只替换第一行，保留其余行。**2026-12-06**：按 `/` 按钮打开时走 `state.slashFromButton` + `state.slashAnchor`，选中命令在打开时的光标/选区处插入（`insertSlashAt`），不再清空输入框；搜索框只在按钮模式显示，名称命中优先并自动选中首项。 |

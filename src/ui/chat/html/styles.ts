@@ -3379,6 +3379,22 @@ export function styles(): string {
     border-radius: 3px; box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0,0,0,0.3));
     margin-bottom: 4px;
   }
+  /* [CUSTOM- 2026-12-06 '/' 列表的搜索框：只在按 / 按钮打开时显示；
+     贴在弹层顶部，列表滚动时不跟着走。 */
+  .slash-search {
+    position: sticky; top: 0; z-index: 1;
+    display: block; width: calc(100% - 20px); margin: 8px 10px 4px;
+    box-sizing: border-box; padding: 4px 7px;
+    font: inherit; color: var(--vscode-input-foreground);
+    background: var(--vscode-input-background);
+    border: 1px solid var(--vscode-input-border, transparent);
+    border-radius: 2px; outline: none;
+  }
+  .slash-search:focus { border-color: var(--vscode-focusBorder); }
+  .slash-empty {
+    padding: 10px;
+    color: var(--vscode-descriptionForeground); font-size: 0.9em;
+  }
   /* [CUSTOM- 2026-12-03 '/' 列表改为一行紧凑信息：分组标题 + 图标 + 命令名 + 单行省略的描述。 */
   .slash-group {
     padding: 7px 10px 3px;
@@ -3406,7 +3422,10 @@ export function styles(): string {
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     color: var(--vscode-descriptionForeground); font-size: 0.9em;
   }
-  .slash-item.active { background: var(--vscode-editorSuggestWidget-selectedBackground, var(--vscode-list-activeSelectionBackground)); }
+  .slash-item.active {
+    background: var(--vscode-editorSuggestWidget-selectedBackground, var(--vscode-list-activeSelectionBackground));
+    box-shadow: inset 2px 0 0 var(--vscode-focusBorder);
+  }
   .slash-name { font-family: var(--vscode-editor-font-family); }
   .slash-desc { color: var(--vscode-descriptionForeground); font-size: 0.88em; margin-left: 8px; }
 

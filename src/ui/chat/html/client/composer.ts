@@ -22,6 +22,10 @@ export const composerClient = `
   // [CUSTOM- "这个 agent 吃不了轮次中的补充消息"那条说明（#steerHint）。
   var steerHintEl = null;
   var slashPopup = null;
+  // [CUSTOM- 2026-12-06 '/' 列表的搜索框与列表容器。搜索框只在“按 / 按钮打开”时出现：
+  // 用户直接在输入框打 '/' 时，textarea 本身就是过滤入口。
+  var slashSearch = null;
+  var slashList = null;
   var attachmentsEl = null;
   // [CUSTOM- 编辑器里**当前打开的文件**（宿主推来的，见 ChatPanelHost.pushActiveFile）。
   // 它是一格「候选引用」：'+' 还没引用、'x' 已引用；点一下就把路径加进/移出这条消息。
@@ -72,6 +76,11 @@ export const composerClient = `
     attachments: [],
     slashIndex: 0,
     slashMatches: [],
+    // [CUSTOM- 2026-12-06 openSlash() 的插入锚点：按钮打开列表时记下光标/选区，
+    // 选中命令后插回原位，而不是覆盖整个输入框。
+    slashFromButton: false,
+    slashAnchor: null,
+    slashSearch: '',
     // [CUSTOM- Draft mode: a new session that does not exist yet.
     // '{ draftId, cwd }' while the panel is on a draft, else null. The two modes
     // are mutually exclusive — 'setFocus' clears this and 'setDraft' clears
@@ -146,6 +155,25 @@ export const composerClient = `
     stopConfirmEl = NS.dom.qs('stopConfirm');
     steerHintEl = NS.dom.qs('steerHint');
     slashPopup = NS.dom.qs('slashPopup');
+    if (slashPopup) {
+      slashSearch = slashPopup.querySelector('.slash-search');
+      slashList = slashPopup.querySelector('.slash-list');
+      if (!slashSearch) {
+        slashSearch = NS.dom.el('input', 'slash-search');
+        slashSearch.type = 'text';
+        slashSearch.placeholder = 'Filter commands';
+        slashSearch.setAttribute('aria-label', 'Filter commands');
+        slashSearch.setAttribute('role', 'searchbox');
+        slashSearch.hidden = true;
+        slashSearch.addEventListener('input', onSlashSearchInput);
+        slashSearch.addEventListener('keydown', onSlashSearchKeyDown);
+        slashPopup.appendChild(slashSearch);
+      }
+      if (!slashList) {
+        slashList = NS.dom.el('div', 'slash-list');
+        slashPopup.appendChild(slashList);
+      }
+    }
     attachmentsEl = NS.dom.qs('attachments');
     pickersEl = NS.dom.qs('configPickers');
     contextMeter = NS.dom.qs('contextMeter');
@@ -163,6 +191,10 @@ export const composerClient = `
     input.addEventListener('input', function () {
       stashDraft();
       persistDraftsSoon();
+      // [CUSTOM- 一旦用户回到 textarea 打字，列表就回到“输入 /query 过滤”的模式；
+      // 否则上一次按 / 按钮留下的搜索词会继续干扰这次输入。
+      state.slashFromButton = false;
+      state.slashAnchor = null;
       updateSlashPopup();
       // [CUSTOM- 空 / 只有空白与换行时 Send 要立刻灰掉（反之立刻点亮）。
       refreshSendState();
@@ -840,39 +872,85 @@ export const composerClient = `
 
   function updateSlashPopup() {
     autoGrow();
-    var query = currentQuery();
+    var query = state.slashFromButton ? state.slashSearch : currentQuery();
     var commands = commandList();
     if (query === null || commands.length === 0) { hideSlash(); return; }
 
+    var needle = String(query || '').trim().toLowerCase();
     var matches = [];
     for (var i = 0; i < commands.length; i++) {
       var cmd = commands[i];
-      if (query.length === 0 || String(cmd.name).toLowerCase().indexOf(query) === 0) {
-        matches.push(cmd);
-      }
+      var hit = state.slashFromButton
+        ? NS.dom.textMatches(needle, [cmd.name, cmd.description, cmd.inputHint])
+        : (needle.length === 0 || String(cmd.name).toLowerCase().indexOf(needle) === 0);
+      if (hit) { matches.push(cmd); }
     }
-    if (matches.length === 0) { hideSlash(); return; }
+    if (matches.length === 0 && !state.slashFromButton) { hideSlash(); return; }
 
-    matches = orderedSlashMatches(matches);
+    matches = orderedSlashMatches(matches, needle);
     state.slashMatches = matches;
-    if (state.slashIndex >= matches.length) { state.slashIndex = 0; }
+    // [CUSTOM- 2026-12-06] 过滤条件一变就选第一条匹配项：否则上一次的选中索引会
+    // 停在列表中间（用户报"搜索后没有自动选中"）。
+    state.slashIndex = 0;
     renderSlash();
   }
 
+  function onSlashSearchInput() {
+    state.slashSearch = slashSearch ? slashSearch.value : '';
+    updateSlashPopup();
+  }
+
+  function onSlashSearchKeyDown(event) {
+    if (event.isComposing) { return; }
+    if (event.key === 'ArrowDown') { event.preventDefault(); moveSlash(1); return; }
+    if (event.key === 'ArrowUp') { event.preventDefault(); moveSlash(-1); return; }
+    if (event.key === 'Tab' || event.key === 'Enter') {
+      event.preventDefault();
+      acceptSlash();
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      hideSlash();
+      input.focus();
+      return;
+    }
+  }
+
   /** [CUSTOM- 2026-12-03] Skill commands render after plain commands (the Claude list
-   *  groups them under "Skills"); the order must match the keyboard selection index. */
-  function orderedSlashMatches(matches) {
+   *  groups them under "Skills"); the order must match the keyboard selection index.
+   *  [CUSTOM- 2026-12-06] 搜索时名称命中优先于描述命中：输入 verify 时 /verify
+   *  排在只靠 description 命中的 /deep-research 前面。 */
+  function orderedSlashMatches(matches, needle) {
+    var query = String(needle || '').toLowerCase();
     var plain = [];
     var skills = [];
     for (var i = 0; i < matches.length; i++) {
-      if (matches[i] && matches[i].kind === 'skill') { skills.push(matches[i]); }
-      else { plain.push(matches[i]); }
+      var cmd = matches[i];
+      var name = String(cmd && cmd.name || '').toLowerCase();
+      var rank = !query ? 0 : (name.indexOf(query) === 0 ? 0 : (name.indexOf(query) !== -1 ? 1 : 2));
+      var entry = { cmd: cmd, rank: rank, order: i };
+      if (cmd && cmd.kind === 'skill') { skills.push(entry); }
+      else { plain.push(entry); }
     }
-    return plain.concat(skills);
+    function byRank(a, b) { return a.rank - b.rank || a.order - b.order; }
+    plain.sort(byRank);
+    skills.sort(byRank);
+    var ordered = [];
+    for (var p = 0; p < plain.length; p++) { ordered.push(plain[p].cmd); }
+    for (var s = 0; s < skills.length; s++) { ordered.push(skills[s].cmd); }
+    return ordered;
   }
 
   function renderSlash() {
-    NS.dom.clear(slashPopup);
+    if (!slashPopup || !slashList) { return; }
+    if (slashSearch) { slashSearch.hidden = !state.slashFromButton; }
+    NS.dom.clear(slashList);
+    if (state.slashMatches.length === 0) {
+      slashList.appendChild(NS.dom.el('div', 'slash-empty', 'No matching commands'));
+      slashPopup.hidden = false;
+      return;
+    }
     var lastGroup = null;
     for (var i = 0; i < state.slashMatches.length; i++) {
       var cmd = state.slashMatches[i];
@@ -881,7 +959,7 @@ export const composerClient = `
       if (groupLabel !== lastGroup) {
         var groupEl = NS.dom.el('div', 'slash-group', groupLabel);
         groupEl.setAttribute('role', 'presentation');
-        slashPopup.appendChild(groupEl);
+        slashList.appendChild(groupEl);
         lastGroup = groupLabel;
       }
       // [CUSTOM- A real <button>: the popup was mouse-only before.
@@ -897,7 +975,7 @@ export const composerClient = `
       var desc = cmd.description || cmd.inputHint || '';
       if (desc) { item.appendChild(NS.dom.el('span', 'slash-desc', desc)); }
       bindSlashItem(item, i);
-      slashPopup.appendChild(item);
+      slashList.appendChild(item);
     }
     slashPopup.hidden = false;
   }
@@ -931,16 +1009,46 @@ export const composerClient = `
     setSlashIndex((state.slashIndex + delta + count) % count);
   }
 
+  /** [CUSTOM- 2026-12-06] Insert at a caret/selection without touching the rest. */
+  function insertSlashAt(insertion, start, end) {
+    var value = input.value;
+    if (typeof start !== 'number' || start < 0) { start = value.length; }
+    if (typeof end !== 'number' || end < start) { end = start; }
+    start = Math.min(start, value.length);
+    end = Math.min(end, value.length);
+    var before = value.slice(0, start);
+    var after = value.slice(end);
+    var leading = '';
+    if (before.length > 0) {
+      var last = before.charCodeAt(before.length - 1);
+      if (last !== 32 && last !== 9 && last !== 10 && last !== 13) { leading = ' '; }
+    }
+    var inserted = leading + insertion;
+    input.value = before + inserted + after;
+    var caret = before.length + inserted.length;
+    if (input.setSelectionRange) { input.setSelectionRange(caret, caret); }
+  }
+
   function acceptSlash() {
     var cmd = state.slashMatches[state.slashIndex];
-    if (!cmd) { hideSlash(); return; }
+    if (!cmd) {
+      if (!state.slashFromButton) { hideSlash(); }
+      return;
+    }
     // [CUSTOM- 只替换第一行的**命令 token**：面板允许在"第一行是 /query、后面还有文字/
     // 多行草稿"时弹出（见 currentQuery），整行覆盖会把同一行右侧与下面几行一起丢掉。
     // [CUSTOM- 2026-11-16] token 以第一个空白为界：空白后的参数/正文原样保留
     // （insertion 自带一个空格，所以从 tail 里去掉一个分隔空白，避免出现双空格）。
+    // [CUSTOM- 2026-12-06] 由 '/' 按钮打开时没有 /query 可替换：恢复到打开前记下的
+    // 光标/选区，在中间插入，绝不清空已有正文。
     var value = input.value;
     var insertion = '/' + cmd.name + ' ';
-    if (value.charAt(0) === '/') {
+    if (state.slashFromButton) {
+      var anchor = state.slashAnchor;
+      var start = anchor && typeof anchor.start === 'number' ? anchor.start : input.selectionStart;
+      var end = anchor && typeof anchor.end === 'number' ? anchor.end : input.selectionEnd;
+      insertSlashAt(insertion, start, end);
+    } else if (value.charAt(0) === '/') {
       var lineEnd = value.indexOf('\\n');
       var firstLine = lineEnd === -1 ? value : value.slice(0, lineEnd);
       var restLines = lineEnd === -1 ? '' : value.slice(lineEnd);
@@ -951,8 +1059,10 @@ export const composerClient = `
       input.value = insertion + tail + restLines;
       if (input.setSelectionRange) { input.setSelectionRange(insertion.length, insertion.length); }
     } else {
-      input.value = insertion;
+      insertSlashAt(insertion, input.selectionStart, input.selectionEnd);
     }
+    stashDraft();
+    persistDraftsSoon();
     hideSlash();
     input.focus();
     autoGrow();
@@ -960,23 +1070,34 @@ export const composerClient = `
   }
 
   function hideSlash() {
-    slashPopup.hidden = true;
+    if (slashPopup) { slashPopup.hidden = true; }
+    if (slashSearch) { slashSearch.value = ''; slashSearch.hidden = true; }
     state.slashMatches = [];
     state.slashIndex = 0;
+    state.slashFromButton = false;
+    state.slashAnchor = null;
+    state.slashSearch = '';
   }
 
   /**
    * [CUSTOM- '/' 按钮：打开命令列表，但**不往输入框里写 '/'**（用户要求）——
-   * 直接聚焦输入框并渲染全部命令；选中的命令才由 acceptSlash 落成 '/name '。
+   * 记下当前光标/选区并聚焦搜索框；选中的命令才由 acceptSlash 插回原位。
    */
   function openSlash() {
     if (!input || input.disabled) { return; }
     var commands = commandList();
     if (commands.length === 0) { return; }
-    input.focus();
+    state.slashFromButton = true;
+    state.slashAnchor = {
+      start: typeof input.selectionStart === 'number' ? input.selectionStart : input.value.length,
+      end: typeof input.selectionEnd === 'number' ? input.selectionEnd : input.value.length,
+    };
+    state.slashSearch = '';
+    if (slashSearch) { slashSearch.value = ''; slashSearch.hidden = false; }
     state.slashMatches = orderedSlashMatches(commands);
     state.slashIndex = 0;
     renderSlash();
+    if (slashSearch && slashSearch.focus) { slashSearch.focus(); }
   }
 
   // --- Config pickers ------------------------------------------------------

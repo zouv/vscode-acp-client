@@ -4742,7 +4742,65 @@ suite('chat client logic: draft composer options (stub DOM)', () => {
     assert.strictEqual(slashPopup.hidden, true);
   });
 
-  // [CUSTOM- 斜杠面板只看第一行（2026-11-12 用户报）。
+  // [CUSTOM- 2026-12-06 用户要求：命令多时能在弹层里搜索；选中命令要插在光标处，
+  // 不能清空已有正文（此前 '/' 按钮走的是 input.value = '/name '）。
+  test('the "/" button search filters the list and selects the first name match', () => {
+    const { NS, slashPopup, slashBtn, docListeners } = draftComposer();
+    NS.composer.setDraft(draft('d1'));
+    NS.composer.setDraftOptions({
+      draftId: 'd1',
+      configOptions: [],
+      availableCommands: [
+        { name: 'deep-research', description: 'Adversarially verify claims', inputHint: null },
+        { name: 'verify', description: 'Verify a code change', inputHint: null },
+        { name: 'clear', description: 'Clear the conversation', inputHint: null },
+      ],
+    });
+
+    dispatchClick(slashBtn, docListeners);
+    const search = slashPopup.querySelector('.slash-search')!;
+    assert.ok(search, 'the command list has a search box');
+    assert.strictEqual(search.hidden, false, 'the search box is visible when opened by the button');
+    assert.strictEqual(slashPopup.querySelectorAll('.slash-item').length, 3);
+
+    search.value = 'verify';
+    search.dispatch('input', { target: search });
+    const items = slashPopup.querySelectorAll('.slash-item');
+    assert.strictEqual(items.length, 2, 'the search filters the list');
+    assert.match(items[0].textContent, /\/verify/, 'a name match ranks before a description-only match');
+    assert.match(items[0].className, /active/, 'the first match is selected automatically');
+  });
+
+  test('the "/" button inserts the command at the caret and keeps the text around it', () => {
+    const { NS, input, slashPopup, slashBtn, docListeners } = draftComposer();
+    NS.composer.setDraft(draft('d1'));
+    NS.composer.setDraftOptions({ draftId: 'd1', ...snapshot() });
+
+    input.value = 'hello';
+    input.setSelectionRange(5, 5);
+    dispatchClick(slashBtn, docListeners);
+
+    const item = slashPopup.querySelector('.slash-item')!;
+    item.dispatch('click', { preventDefault: () => {} });
+    assert.strictEqual(input.value, 'hello /compact ', 'existing text is preserved');
+    assert.strictEqual(input.selectionStart, 'hello /compact '.length, 'the caret lands after the command');
+  });
+
+  test('the "/" button replaces a selected range and keeps the rest', () => {
+    const { NS, input, slashPopup, slashBtn, docListeners } = draftComposer();
+    NS.composer.setDraft(draft('d1'));
+    NS.composer.setDraftOptions({ draftId: 'd1', ...snapshot() });
+
+    input.value = 'hello world';
+    input.setSelectionRange(6, 11);
+    dispatchClick(slashBtn, docListeners);
+
+    const item = slashPopup.querySelector('.slash-item')!;
+    item.dispatch('click', { preventDefault: () => {} });
+    assert.strictEqual(input.value, 'hello /compact ', 'the selection is replaced, the prefix stays');
+  });
+
+
   // 以前它拿整段 value 判"有没有空格"：多行草稿里下面随便哪一行有空格，第一行行首的 '/'
   // 就永远弹不出面板；而面板真弹出来时，acceptSlash 又会整段覆盖、把下面几行一起丢掉。
   test('a slash on the first line of a multi-line draft opens the panel and keeps the rest', () => {

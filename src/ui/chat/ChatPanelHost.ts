@@ -3233,7 +3233,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     const uri = fileUri(rawPath, session?.cwd);
     try {
       const doc = await vscode.workspace.openTextDocument(uri);
-      const editor = await vscode.window.showTextDocument(doc, { preview: true });
+      let selection: vscode.Range | undefined;
       if (line && line > 0) {
         const lastRow = Math.max(0, doc.lineCount - 1);
         const startRow = Math.min(Math.max(0, line - 1), lastRow);
@@ -3242,20 +3242,31 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
           // select the whole range, ending at the end of the last line (not at
           // the start of the next one, so the trailing newline is not included).
           const endRow = Math.min(Math.max(startRow, endLine - 1), lastRow);
-          const end = doc.lineAt(endRow).range.end;
-          const start = new vscode.Position(startRow, 0);
-          editor.selection = new vscode.Selection(start, end);
-          editor.revealRange(
-            new vscode.Range(start, end),
-            vscode.TextEditorRevealType.InCenterIfOutsideViewport,
+          selection = new vscode.Range(
+            new vscode.Position(startRow, 0),
+            doc.lineAt(endRow).range.end,
           );
         } else {
           const position = new vscode.Position(startRow, 0);
-          editor.selection = new vscode.Selection(position, position);
-          editor.revealRange(
-            new vscode.Range(position, position),
-            vscode.TextEditorRevealType.InCenterIfOutsideViewport,
+          selection = new vscode.Range(position, position);
+        }
+      }
+      const options: vscode.TextDocumentShowOptions = { preview: true };
+      if (selection) { options.selection = selection; }
+      // [CUSTOM- 2026-12-06] `vscode.open` follows `workbench.editorAssociations`
+      // (so an MPE/Preview association actually applies); `showTextDocument`
+      // forces a text editor and bypasses those associations.
+      await vscode.commands.executeCommand('vscode.open', uri, options);
+      if (selection) {
+        const active = vscode.window.activeTextEditor;
+        const editor = active && active.document.uri.toString() === uri.toString()
+          ? active
+          : vscode.window.visibleTextEditors.find(
+            (candidate) => candidate.document.uri.toString() === uri.toString(),
           );
+        if (editor) {
+          editor.selection = new vscode.Selection(selection.start, selection.end);
+          editor.revealRange(selection, vscode.TextEditorRevealType.InCenterIfOutsideViewport);
         }
       }
     } catch (e: any) {
