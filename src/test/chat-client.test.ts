@@ -4914,6 +4914,47 @@ suite('chat client logic: draft composer options (stub DOM)', () => {
       'the button must say what the session will get');
   });
 
+  // [CUSTOM- 2026-12-08] 草稿的初始 agent 可能是派生连接（New Session in This Folder）；
+  // 选「Agent default」里的模型时必须回到基础 agent，而不是继续建在派生连接上。
+  test('picking an Agent default model on a provider draft switches back to the base agent', () => {
+    const h = draftComposer();
+    h.NS.composer.setDraft({ draftId: 'd1', cwd: '/tmp/x', agentName: 'Claude Code@GS' });
+    h.NS.composer.setDraftOptions({
+      draftId: 'd1',
+      agentName: 'Claude Code@GS',
+      baseAgentName: 'Claude Code',
+      providerId: 'GS',
+      providerName: 'GS',
+      configOptions: [{
+        id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'sonnet',
+        options: [{ value: 'sonnet', name: '[sonnet] deepseek-v4.1-flash' }],
+      }],
+      availableCommands: [],
+      customModels: [],
+      customModelsSupported: true,
+      defaultCustomModels: [{ modelId: 'sonnet', name: '[sonnet] deepseek-v4.1-flash' }],
+      modelProviders: [{ id: 'GS', name: 'GS', apiType: 'anthropic', models: [], compatible: true }],
+    });
+
+    const btn = h.pickers.querySelector('.picker-btn')!;
+    assert.strictEqual(btn.textContent, '(GS) [sonnet] deepseek-v4.1-flash',
+      'a derived draft shows its provider prefix');
+    dispatchClick(btn, h.docListeners);
+    const item = h.pickers.querySelectorAll('.picker-item')
+      .find(node => node.textContent.includes('[sonnet] deepseek-v4.1-flash'))!;
+    dispatchClick(item, h.docListeners);
+    assert.strictEqual(h.pickers.querySelector('.picker-btn')!.textContent,
+      '[sonnet] deepseek-v4.1-flash', 'an Agent default pick drops the provider prefix');
+
+    h.posted.length = 0;
+    h.input.value = 'continue';
+    dispatchClick(h.sendBtn, h.docListeners);
+    const sent = h.posted.find(m => m.type === 'createDraftAndSend') as Record<string, any>;
+    assert.ok(sent);
+    assert.strictEqual(sent.agentName, 'Claude Code', 'the session is created on the base agent');
+    assert.strictEqual(sent.providerId, undefined, 'no provider is carried');
+  });
+
   test('the picks ride along with the message that creates the session', () => {
     const { NS, input, sendBtn, pickers, posted, docListeners } = draftComposer();
     NS.composer.setDraft(draft('d1'));
@@ -7200,6 +7241,52 @@ suite('chat client logic: 目录抽屉的候选每次打开都刷新（stub DOM,
     assert.deepStrictEqual(rows(d.list), ['/ws', '/b', null], '删掉的那一行立刻消失');
     assert.deepStrictEqual(d.posted, [{ type: 'removeRecentDirectory', path: '/a' }],
       '请宿主记下"不想再看到"（列表是派生的，删不掉源数据）');
+  });
+
+  // [CUSTOM- 2026-12-07 收藏：新增一个分组，历史行的星标可切换，收藏行的右侧可移除。
+  test('「Favorites」排在「Recently used」上面；历史行的星标切换收藏并持久化', () => {
+    const d = drawer();
+    d.open();
+    d.choices(['/a', '/b'], { favorites: ['/fav'] });
+    const groups = d.list.querySelectorAll('.outline-group').map(node => node.textContent);
+    assert.deepStrictEqual(groups,
+      ['This session will be created in: /ws', 'Workspace folders', 'Favorites', 'Recently used'],
+      '收藏分组在最近使用分组上面');
+    assert.deepStrictEqual(rows(d.list), ['/ws', '/fav', '/a', '/b', null],
+      '收藏项与最近项各出现一次，Browse 仍在最后');
+
+    const event = { preventDefault: () => { /* stub */ }, stopPropagation: () => { /* stub */ } };
+    const stars = () => d.list.querySelectorAll('.outline-favorite');
+    assert.strictEqual(stars().length, 2, '只有「Recently used」行带收藏星标');
+    assert.ok(!stars()[0].classList.contains('on'), '未收藏是空心星');
+
+    d.posted.length = 0;
+    stars()[0].dispatch('click', event);
+    assert.deepStrictEqual(d.posted, [{ type: 'setDirectoryFavorite', path: '/a', favorite: true }],
+      '点击收藏请宿主持久化');
+    assert.ok(stars()[0].classList.contains('on'), '收藏后星标变成实心');
+    assert.deepStrictEqual(rows(d.list), ['/ws', '/fav', '/a', '/a', '/b', null],
+      '收藏项同时出现在 Favorites 里（历史行保留）');
+
+    // 收藏分组右侧的移除按钮：/fav 与 /a 各一个。
+    d.posted.length = 0;
+    d.list.querySelectorAll('.outline-remove-favorite')[1].dispatch('click', event);
+    assert.deepStrictEqual(d.posted, [{ type: 'setDirectoryFavorite', path: '/a', favorite: false }],
+      '从收藏里移除走同一条开关消息');
+    assert.deepStrictEqual(rows(d.list), ['/ws', '/fav', '/a', '/b', null],
+      '移除后只剩历史行；星标回到空心');
+    assert.ok(!stars()[0].classList.contains('on'));
+  });
+
+  // [CUSTOM- 2026-12-07 搜索同样过滤收藏分组，且收藏项本身可作为「Use this directory」判重。
+  test('free-text search filters favorites too', () => {
+    const d = drawer();
+    d.open();
+    d.choices(['/old/project'], { favorites: ['/fav/project'] });
+    d.search.value = 'project';
+    d.search.dispatch('input', {});
+    assert.deepStrictEqual(rows(d.list), ['/fav/project', '/old/project', null],
+      '收藏与最近命中都保留，工作区目录被滤掉');
   });
 
   // [CUSTOM- 2026-10-30：已开始会话的抽屉不再显示「目录已固定」说明；
@@ -11311,7 +11398,9 @@ suite('chat client logic: provider sessions in the model picker (stub DOM)', () 
   function pickerHarness(): {
     NS: Record<string, any>; pickers: StubNode; posted: Array<Record<string, unknown>>;
     docListeners: Record<string, Array<(event: any) => void>>;
+    pop: ReturnType<typeof popoverElements>;
   } {
+    const pop = popoverElements();
     const pickers = new StubNode('div');
     const { NS, docListeners } = loadClient({
       promptInput: new StubNode('textarea'),
@@ -11321,12 +11410,14 @@ suite('chat client logic: provider sessions in the model picker (stub DOM)', () 
       attachments: new StubNode('div'),
       configPickers: pickers,
       contextMeter: new StubNode('div'),
+      popover: pop.root,
     });
     const posted: Array<Record<string, unknown>> = [];
     NS.bridge.post = (message: Record<string, unknown>) => { posted.push(message); };
     NS.bridge.postForSession = (message: Record<string, unknown>) => { posted.push(message); };
     NS.composer.init();
-    return { NS, pickers, posted, docListeners };
+    NS.popover.install();
+    return { NS, pickers, posted, docListeners, pop };
   }
 
   const modelOption = (current: string, options: unknown[] = []) => ({
@@ -11357,16 +11448,67 @@ suite('chat client logic: provider sessions in the model picker (stub DOM)', () 
 
     dispatchClick(btn, h.docListeners);
     const groups = h.pickers.querySelectorAll('.picker-group');
-    assert.strictEqual(groups.length, 1, 'one section, no Agent default mixed in');
+    // [CUSTOM- 2026-12-07 换提供商：当前提供商一段 + 「Agent default」段（回到默认连接）。
+    assert.strictEqual(groups.length, 2, 'current provider section plus the Agent default section');
     assert.ok(groups[0].textContent.includes('Deepseek'));
+    assert.ok(groups[1].textContent.includes('Agent default'));
     const items = h.pickers.querySelectorAll('.picker-item');
     assert.deepStrictEqual(items.map(item => item.textContent), [
-      'DeepSeek V4.1 Flash', 'DeepSeek V4 Pro',
+      'DeepSeek V4.1 Flash', 'DeepSeek V4 Pro', 'Continue on Agent default',
     ]);
 
     dispatchClick(items[1], h.docListeners);
     const set = h.posted.filter(message => message.type === 'setConfigOption');
     assert.deepStrictEqual(set, [{ type: 'setConfigOption', sessionId: 's1', configId: 'model', value: 'deepseek-v4-pro' }]);
+  });
+
+  test('switching to another provider asks for confirmation and copies context by default', () => {
+    const h = pickerHarness();
+    h.NS.composer.setFocus(session('s1'), {
+      configOptions: [modelOption('m1')],
+      customModels: [{ modelId: 'm1', name: 'M1' }],
+      customModelsSupported: true,
+      providerId: 'deepseek',
+      providerName: 'Deepseek',
+      modelProviders: [
+        { id: 'deepseek', name: 'Deepseek', apiType: 'anthropic', models: [{ modelId: 'm1', name: 'M1' }], compatible: true },
+        { id: 'other', name: 'Other', apiType: 'anthropic', models: [{ modelId: 'o1', name: 'O1' }], compatible: true },
+      ],
+    });
+
+    dispatchClick(h.pickers.querySelector('.picker-btn')!, h.docListeners);
+    const target = h.pickers.querySelectorAll('.picker-item')
+      .find(item => item.textContent.includes('O1'))!;
+    dispatchClick(target, h.docListeners);
+
+    assert.strictEqual(h.pop.checkWrap.hidden, false, 'the context handoff is offered');
+    assert.strictEqual(h.pop.checkLabel.textContent, 'Copy the recent conversation into the new session');
+    assert.strictEqual(h.pop.checkInput.checked, true, 'context handoff defaults on');
+
+    h.posted.length = 0;
+    dispatchClick(popoverButton(h.pop.root, 'confirm')!, h.docListeners);
+    assert.deepStrictEqual(h.posted, [{
+      type: 'continueSessionWithProvider',
+      sessionId: 's1',
+      providerId: 'other',
+      modelId: 'o1',
+      copyContext: true,
+    }]);
+  });
+
+  test('the picker button tooltip carries the full model name and the option hint', () => {
+    const h = pickerHarness();
+    h.NS.composer.setFocus(session('s1'), {
+      configOptions: [modelOption('deepseek-v4.1-flash-economy')],
+      customModels: [{ modelId: 'deepseek-v4.1-flash-economy', name: 'DeepSeek V4.1 Flash Economy' }],
+      customModelsSupported: true,
+      providerId: 'deepseek',
+      providerName: 'Deepseek',
+    });
+
+    const btn = h.pickers.querySelector('.picker-btn')!;
+    assert.ok(btn.title.includes('(Deepseek) DeepSeek V4.1 Flash Economy'), btn.title);
+    assert.ok(btn.title.includes('Which model'), 'the option description stays in the tooltip');
   });
 
   test('a provider session prefixes the label even without a display name', () => {

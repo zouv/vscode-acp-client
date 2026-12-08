@@ -91,6 +91,29 @@ export function recentDirectoryList(
   return out;
 }
 
+/**
+ * [CUSTOM- The picker's "Favorites" group (2026-12-07).
+ *
+ * The stored set is user-pinned, so it has no dismissal filter and no limit — but
+ * it still needs the same identity dedupe as {@link recentDirectoryList}: a folder
+ * added from two spellings (`F:/x` and `f:/x`) must show up once.
+ */
+export function favoriteDirectoryList(
+  candidates: ReadonlyArray<unknown>,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string' || candidate.length === 0) { continue; }
+    const key = directoryKey(candidate, platform);
+    if (!key || seen.has(key)) { continue; }
+    seen.add(key);
+    out.push(candidate);
+  }
+  return out;
+}
+
 /** Last path segment ("D:\Git\x\" → "x"). Trailing separators are ignored. */
 export function folderName(path: string): string {
   const trimmed = String(path ?? '').replace(/[\\/]+$/, '');

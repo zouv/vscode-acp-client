@@ -14,7 +14,7 @@ import * as vscode from 'vscode';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import type { ContentBlock, SessionConfigOption, SessionNotification } from '@agentclientprotocol/sdk';
+import type { ContentBlock, SessionConfigOption, SessionConfigSelectOptions, SessionNotification } from '@agentclientprotocol/sdk';
 
 import type { SessionManager, SessionInfo } from '../../core/SessionManager';
 import type { SessionUpdateHandler, SessionUpdateListener } from '../../handlers/SessionUpdateHandler';
@@ -123,7 +123,7 @@ import {
 // `directoryOptions` are pure and unit-tested; `folderName` replaces the local
 // `basename` (same "last path segment" idea the client's folderName implements, and
 // two copies of it here is exactly how they drift — pitfalls #19).
-import { directoryKey, directoryOptions, folderName as basename, recentDirectoryList } from './historyDirs';
+import { directoryKey, directoryOptions, favoriteDirectoryList, folderName as basename, recentDirectoryList } from './historyDirs';
 import { claudeTranscriptDir, readDiskSessions, readTranscriptCompactions, readTranscriptTimes, readTranscriptUserAttachments } from './diskSessions';
 import type { TranscriptCompactionMeta, TranscriptUserParts } from './diskSessions';
 import type { HistorySessionSummary } from './protocol';
@@ -182,7 +182,7 @@ const SCOPED_UI_PREF_KEYS = [
 const MAIN_SCOPED_UI_PREF_KEYS = [...SCOPED_UI_PREF_KEYS, 'tabOrder', 'tabGroups'] as const;
 const GLOBAL_UI_PREF_KEYS = [
   'autoExpandKinds', 'autoExpandToolHeight', 'autoExpandThoughtHeight',
-  'flatTools', 'findAllCards', 'composerMaxWidth', 'inputMaxHeight', 'sendKey',
+  'flatTools', 'findAllCards', 'composerMaxWidth', 'inputMaxHeight', 'userMessageMaxHeight', 'sendKey',
   'defaultModelByAgent', 'defaultEffortByAgent', 'recentDirectoryLimit', 'historyDisplayLimit',
   'historyWidth',
   'markdownStyle',
@@ -234,6 +234,7 @@ function defaultPanelUiPrefs(): UiPrefs {
     findAllCards: false,
     composerMaxWidth: 720,
     inputMaxHeight: 320,
+    userMessageMaxHeight: 360,
     sendKey: 'enter',
     defaultModelByAgent: {},
     defaultEffortByAgent: {},
@@ -341,6 +342,7 @@ const SIDE_MESSAGE_TYPES = new Set([
   'copy', 'clientLog', 'openLink', 'openFile', 'openDirectory', 'setUiPref',
   'detachFile', 'attachPath', 'attachImage', 'setMode', 'setModel',
   'setConfigOption', 'needToolView', 'resyncEntry', 'openTerminal', 'sideFocus', 'sideClose',
+  'continueSessionWithProvider',
 ]);
 
 /**
@@ -1318,6 +1320,15 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       case 'removeRecentDirectory':
         void this.handleRemoveRecentDirectory((msg as { path?: string }).path, from);
         return;
+      // [CUSTOM- 目录抽屉的收藏开关（2026-12-07）。与 removeRecentDirectory 同为非会话作用域：
+      // 草稿页也要能收藏，宿主记下后重发候选。
+      case 'setDirectoryFavorite':
+        void this.handleSetDirectoryFavorite(
+          (msg as { path?: string }).path,
+          (msg as { favorite?: unknown }).favorite === true,
+          from,
+        );
+        return;
       case 'pickDirectory':
         // [CUSTOM- purpose 区分「选 cwd」还是「选 additionalDirectories」，随应答回传。
         void this.handlePickDirectory(from, (msg as { purpose?: 'cwd' | 'additionalDirectories' }).purpose);
@@ -1417,6 +1428,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         const flatTools = (msg as { flatTools?: unknown }).flatTools;
         const composerMaxWidth = (msg as { composerMaxWidth?: unknown }).composerMaxWidth;
         const inputMaxHeight = (msg as { inputMaxHeight?: unknown }).inputMaxHeight;
+        const userMessageMaxHeight = (msg as { userMessageMaxHeight?: unknown }).userMessageMaxHeight;
         const sendKey = (msg as { sendKey?: unknown }).sendKey;
         const defaultModelByAgent = (msg as { defaultModelByAgent?: unknown }).defaultModelByAgent;
         const defaultEffortByAgent = (msg as { defaultEffortByAgent?: unknown }).defaultEffortByAgent;
@@ -1484,6 +1496,10 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
           ? previous.inputMaxHeight
           : clampNumber(inputMaxHeight, 80, 800, 320);
         if (height !== undefined) { next.inputMaxHeight = height; }
+        const userHeight = userMessageMaxHeight === undefined
+          ? previous.userMessageMaxHeight
+          : clampNumber(userMessageMaxHeight, 0, 1200, 360);
+        if (userHeight !== undefined) { next.userMessageMaxHeight = userHeight; }
         if (sendKey !== undefined) { next.sendKey = sendKey === 'ctrlEnter' ? 'ctrlEnter' : 'enter'; }
         const models = defaultModelByAgent === undefined
           ? previous.defaultModelByAgent
@@ -1802,6 +1818,16 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
             this.pushMeta(sessionId);
           })
           .catch(e => this.reportError(sessionId, e));
+        return;
+      // [CUSTOM- 换提供商（2026-12-07）：在目标提供商连接上新开会话，同 cwd / 额外根；
+      // 可选把源会话最近若干条消息作为交接上下文。确认框在客户端（菜单点击即弹）。
+      case 'continueSessionWithProvider':
+        void this.handleContinueSessionWithProvider(
+          sessionId,
+          (msg as { providerId?: string }).providerId,
+          (msg as { modelId?: string }).modelId,
+          (msg as { copyContext?: boolean }).copyContext === true,
+        );
         return;
       // [CUSTOM- Session-scoped: an `appendText` delta did not line up with the
       // client's copy; answer with the whole entry, to the surface that asked.
@@ -4575,6 +4601,12 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       type: 'draftOptions',
       draftId,
       agentName: agent,
+      // [CUSTOM- 2026-12-08] 草稿的初始 agent 可能是派生连接（New Session in This Folder）；
+      // 客户端要据此区分"没选模型时沿用它"与"选了 Agent default 模型时回到基础 agent"。
+      baseAgentName: agent ? baseAgentName(agent) : null,
+      ...(providerOfAgent(agent ?? '')
+        ? { providerId: providerOfAgent(agent ?? '')!.id, providerName: providerOfAgent(agent ?? '')!.name }
+        : {}),
       // [CUSTOM- 模式那一项显示**记住的值**而不是上一条会话快照里的值：草稿页
       // 显示的就是"你不改的话会建成什么样"，而新建会话套用的正是记住的那个（159）。两处读的
       // 是同一条记录 —— 不是两份真相（pitfall #19）。
@@ -4583,6 +4615,8 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       // [CUSTOM- 自定义模型别名——只对接受 `_meta.extraModels` 的 agent 下发。
       customModels: profile.customModels ? agentCustomModels(agent ?? '') : [],
       customModelsSupported: profile.customModels,
+      // [CUSTOM- 2026-12-08 「Agent default」这一组用**全局**自定义模型（与当前连接无关）。
+      defaultCustomModels: profile.customModels ? this.customModels() : [],
       // [CUSTOM- 可选提供商（草稿页的模型菜单按它分组：选中某个提供商的模型即锁定该提供商）。
       modelProviders: this.providerChoicesFor(agent),
     }, to);
@@ -4599,6 +4633,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       type: 'directoryChoices',
       agentName: agent,
       workspaceFolders: (vscode.workspace.workspaceFolders ?? []).map(folder => folder.uri.fsPath),
+      favorites: this.favoriteDirectories(),
       recent: await this.recentDirectories(agent),
       defaultCwd: this.sessionManager.resolveDefaultCwd(),
       // [CUSTOM- 2026-11-13] 多根工作区：由客户端在草稿创建时把其它根种进
@@ -4614,6 +4649,32 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
   private async handleRemoveRecentDirectory(path: string | undefined, to: SurfaceKey): Promise<void> {
     if (typeof path === 'string' && path.length > 0) {
       this.sessionManager.getHistoryStore()?.dismissRecentDirectory(path);
+    }
+    await this.handleListDirectoryChoices(undefined, to);
+  }
+
+  /**
+   * [CUSTOM- 收藏一条目录（2026-12-07）。收藏是用户显式钉住的路径集合，与「Recently used」
+   * 的派生列表分开存；同一目录在「Recently used」里再新建会话也不会改变收藏。
+   */
+  private favoriteDirectories(): string[] {
+    const store = this.sessionManager.getHistoryStore();
+    return favoriteDirectoryList(store?.favoriteDirectories() ?? []);
+  }
+
+  private async handleSetDirectoryFavorite(
+    path: string | undefined,
+    favorite: boolean,
+    to: SurfaceKey,
+  ): Promise<void> {
+    if (typeof path === 'string' && path.length > 0) {
+      const store = this.sessionManager.getHistoryStore();
+      const key = directoryKey(path);
+      // 收藏集合按原字符串存；同目录的另一种写法（F:/x / f:/x）必须落到同一条，
+      // 否则取消收藏只删掉一种写法，列表里还会剩另一条。
+      const existing = store?.favoriteDirectories().find(cwd => directoryKey(cwd) === key);
+      if (favorite && !existing) { store?.setFavoriteDirectory(path, true); }
+      else if (!favorite && existing) { store?.setFavoriteDirectory(existing, false); }
     }
     await this.handleListDirectoryChoices(undefined, to);
   }
@@ -4652,6 +4713,112 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       }
     }
     return recentDirectoryList(candidates, limit, store?.dismissedRecentDirectories() ?? []);
+  }
+
+  /**
+   * [CUSTOM- 换提供商（2026-12-07）：在目标提供商连接上**新开会话**，同 cwd / 额外根。
+   * 可选把源会话最近若干条 user/assistant 消息作为首条提示带入（交接上下文）。
+   * 源会话保留，新会话聚焦；标签页落在源会话右边。
+   */
+  private async handleContinueSessionWithProvider(
+    sourceSessionId: string,
+    providerId: string | undefined,
+    modelId: string | undefined,
+    copyContext: boolean,
+  ): Promise<void> {
+    const source = sessionOf(this.sessionManager, sourceSessionId);
+    if (!source) { return; }
+    const base = baseAgentName(source.agentName);
+    const routed = providerId
+      && this.providerChoicesFor(base).some(choice => choice.id === providerId && choice.compatible)
+      ? agentForProvider(base, providerId)
+      : base;
+    log(`${LOG_PREFIX}: continue session ${sourceSessionId} on ${routed} (cwd ${source.cwd})`);
+
+    try {
+      const created = await this.sessionManager.createSession(routed, {
+        cwd: source.cwd,
+        additionalDirectories: source.additionalDirectories,
+        focus: true,
+      });
+      if (created.additionalDirectories?.length) {
+        this.sessionManager.getHistoryStore()?.setAdditionalDirectories(
+          created.agentName, created.sessionId, created.additionalDirectories);
+      }
+      this.placeSessionAfterInTabOrder(sourceSessionId, created.sessionId);
+      this.refreshSessions();
+
+      // 可选：把源会话的最近若干条对话作为首条提示带入。
+      // [CUSTOM- 2026-12-08] 先等「记住的默认模型」落地，再应用用户点选的模型：
+      // 两者都是同一条连接上的 setConfigOption，后到的赢；不等待会让默认模型覆盖选择。
+      const modelReady = this.awaitModelApply(created.sessionId)
+        .then(() => this.applyModelIfOffered(created.sessionId, modelId));
+      if (copyContext) {
+        const entries = this.transcripts.peekEntries(sourceSessionId);
+        const context = this.contextFromEntries(entries);
+        if (context) {
+          void this.handleSendPrompt(created.sessionId, context, modelReady)
+            .catch(e => this.reportError(created.sessionId, e));
+        } else {
+          void modelReady;
+        }
+      } else {
+        void modelReady;
+      }
+    } catch (e: any) {
+      this.reportError(sourceSessionId, e);
+    }
+  }
+
+  /** 把最近若干条 user/assistant 消息拼成一条交接上下文（条数与字节双上限）。 */
+  private contextFromEntries(entries: readonly TranscriptEntry[]): string {
+    const MAX_ENTRIES = 12;
+    const MAX_CHARS = 24 * 1024;
+    const picked: Array<{ role: string; text: string }> = [];
+    for (let i = entries.length - 1; i >= 0 && picked.length < MAX_ENTRIES; i--) {
+      const entry = entries[i];
+      if (entry.kind !== 'user' && entry.kind !== 'assistant') { continue; }
+      if (entry.kind === 'assistant' && entry.streaming) { continue; }
+      picked.unshift({ role: entry.kind === 'user' ? 'User' : 'Assistant', text: entry.text });
+    }
+    if (picked.length === 0) { return ''; }
+    const lines = picked.map(p => `${p.role}: ${p.text}`);
+    let body = lines.join('\n\n');
+    if (body.length > MAX_CHARS) {
+      body = body.slice(body.length - MAX_CHARS);
+      const firstNewline = body.indexOf('\n');
+      if (firstNewline > 0) { body = body.slice(firstNewline + 1); }
+    }
+    return [
+      'The following is the conversation history from a previous session. Continue the conversation naturally.',
+      '',
+      body,
+    ].join('\n');
+  }
+
+  /** 目标模型在新会话的候选里时才设置；不在则跳过（与草稿页的选择校验同义）。 */
+  private async applyModelIfOffered(sessionId: string, modelId: string | undefined): Promise<void> {
+    if (!modelId) { return; }
+    const session = sessionOf(this.sessionManager, sessionId);
+    if (!session) { return; }
+    const option = (session.configOptions ?? []).find(
+      o => (o as { category?: string }).category === 'model',
+    ) as { id?: string; currentValue?: unknown } | undefined;
+    if (!option || typeof option.id !== 'string') { return; }
+    if (String(option.currentValue ?? '') === modelId) { return; }
+    const values = selectValues(option as SessionConfigOption);
+    const custom = agentCustomModels(session.agentName).some(model => model.modelId === modelId);
+    if (!values.includes(modelId) && !custom) {
+      log(`${LOG_PREFIX}: model ${modelId} is not offered by new session ${sessionId}; skipped`);
+      return;
+    }
+    try {
+      await this.sessionManager.setConfigOption(sessionId, option.id, modelId);
+      this.syncChoices(sessionId);
+      this.pushMeta(sessionId);
+    } catch (e: any) {
+      log(`${LOG_PREFIX}: applying model ${modelId} to ${sessionId} failed: ${e?.message ?? e}`);
+    }
   }
 
   /** Native folder picker — the webview cannot open one itself. */
@@ -5249,6 +5416,15 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         value: prefs.inputMaxHeight ?? 320,
       },
       {
+        key: 'panel.userMessageMaxHeight', group: 'appearance', type: 'number', scope: 'panel',
+        label: 'User message max height (px)',
+        description: 'Long user messages scroll inside the card; 0 = no limit. Also capped at 50% of the panel height.',
+        value: prefs.userMessageMaxHeight ?? 360,
+        min: 0,
+        max: 1200,
+        step: 20,
+      },
+      {
         key: 'panel.autoExpand.toolHeight', group: 'appearance', type: 'number', scope: 'panel',
         label: 'Expanded tool card height (px)',
         description: 'For auto-expanded cards; 0 = no limit, taller output scrolls inside the card.',
@@ -5757,6 +5933,9 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         break;
       case 'panel.inputMaxHeight':
         this.patchUiPrefs({ inputMaxHeight: clampNumber(value, 80, 800, 320) });
+        break;
+      case 'panel.userMessageMaxHeight':
+        this.patchUiPrefs({ userMessageMaxHeight: clampNumber(value, 0, 1200, 360) });
         break;
       case 'panel.recentDirectoryLimit':
         this.patchUiPrefs({
@@ -6307,12 +6486,31 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       // 派生连接上就是它那个提供商的模型列表。
       customModels: profile.customModels ? agentCustomModels(session?.agentName ?? '') : [],
       customModelsSupported: profile.customModels,
+      // [CUSTOM- 2026-12-08 「Agent default」这一组用**全局**自定义模型（与当前连接无关）。
+      defaultCustomModels: profile.customModels ? this.customModels() : [],
+      // [CUSTOM- 2026-12-08 当前在提供商连接上时，模型菜单的「Agent default」分组要显示
+      // 基础 agent 的模型候选（来自它上一次会话的快照），否则会退化成只有一条 Continue。
+      ...(session && providerOfAgent(session.agentName)
+        ? {
+          agentDefaultModels: (() => {
+            // 只读内存快照：metaOf 在流式输出时每片都会调用，不能在这里做同步文件读。
+            const snapshot = this.draftOptions.get(baseAgentName(session.agentName));
+            const modelOption = (snapshot?.configOptions ?? []).find(
+              o => (o as { category?: string }).category === 'model',
+            ) as { options?: SessionConfigSelectOptions } | undefined;
+            return modelOption?.options ?? [];
+          })(),
+        }
+        : {}),
       messageFork: profile.messageFork,
       // [CUSTOM- 会话所属提供商；缺省 = Agent 默认路由。名字也带上：模型按钮要显示
       // "(Provider) 模型名"。
       ...(providerOfAgent(session?.agentName ?? '')
         ? { providerId: providerOfAgent(session?.agentName ?? '')!.id, providerName: providerOfAgent(session?.agentName ?? '')!.name }
         : {}),
+      // [CUSTOM- 已开始的会话也可换提供商（2026-12-07）：与草稿页同一份候选，
+      // 选中其它提供商的模型 → 客户端弹二次确认后新开会话。
+      modelProviders: this.providerChoicesFor(session?.agentName ?? null),
     };
   }
 

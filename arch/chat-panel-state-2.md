@@ -74,6 +74,11 @@ agent 的 `session/list`），删不掉源数据 ⇒ `SessionHistoryStore` 用**
 两个来源时统一过滤；同一目录再新建会话即自动恢复（`upsertNew` 里 `undismiss`）。客户端点完立刻
 把行拿掉（不等往返），再发 `removeRecentDirectory` 让宿主持久化并回一份新候选。
 
+**目录收藏（2026-12-07）**：与「Recently used」相反，收藏是用户**显式钉住**的集合（`vac.favoriteCwds.v1`，
+工作区级、不分 agent），不随派生列表变化。`ChatPanelHost.favoriteDirectories` 用
+`historyDirs.favoriteDirectoryList` 按 `directoryKey` 去重后随 `directoryChoices.favorites` 下发；
+客户端历史行左侧星标切换、收藏行右侧实心星移除，都发 `setDirectoryFavorite {path, favorite}`。
+
 **验收**：桩 DOM 覆盖 Tail 开关、真实/布局滚动、布局滚动后的 `follow/reflowNow`、Jump，以及 stream/tool Markdown 时间片的跟随接线。
 真 Chromium `#elictailfollowprobe` 同时摆出 composer 与表单抽屉：先形成 `Tail=true / pinned=false`，再只让末条 stream Markdown 长高；
 通过判据是 Tail 仍开、`atMax=true` 且末条底边不超过最高可见遮挡层顶边（1px 容差），不能只看滚动条。真机见 `docs/03-验收清单.md`。

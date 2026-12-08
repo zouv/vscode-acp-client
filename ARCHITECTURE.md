@@ -64,6 +64,9 @@ ESLint flat config（`--max-warnings 0`）；**vitest** 跑纯逻辑（`src/**/*
 | **记录区布局 / 观感**（折叠形状、占几行、有没有重复内容） | `scripts/preview-records.mjs`（真 Chromium 无头截图，**自己看，别推理**）＋ `html/styles.ts` | core、tree、协议代码 | §5 |
 
 > 定位优先级：**函数名 grep > 本表**。表过期时以代码为准并顺手订正本表。
+>
+> 接口 / 字段 / 事件契约见 [`arch/contracts.md`](arch/contracts.md)（§4 分册）。
+> §2.x 任务索引见 [`arch/task-index.md`](arch/task-index.md)；其中 **§2.5 聊天 UI** 已拆到 [`arch/task-index-chat.md`](arch/task-index-chat.md)。
 ---
 ## 1. 文件职责速查（先看这张表）
 
@@ -165,54 +168,17 @@ ESLint flat config（`--max-warnings 0`）；**vitest** 跑纯逻辑（`src/**/*
 - 断开/意外退出/自动恢复的有界策略、跨连接归属、load 回放期间的推送抑制：详见 `arch/connection-lifecycle.md`「隔离与工具回收」。
 - 一句话：**每个权限/表单请求恰好结算一次；会话移除时回收没有可见引用的工具与记录；回放期间不逐条推送 webview**。
 
+### 3.5 会话内切换提供商（2026-12-08）
+
+- **需求语义**：已开始的会话也能换到其它提供商的模型。原生 ACP 没有「改 provider / base URL」的接口，所以做法是**在目标派生连接上新开会话**，而不是改当前会话。
+- **关键点**：目标提供商必须仍兼容（`providerChoicesFor(base)` 的 `compatible`）；`copyContext` 时把源会话最近 12 条 user/assistant 正文作为首条提示；源会话保留，新标签落在源会话右侧；显式模型要排在 `awaitModelApply` 之后应用，避免被「记住的默认模型」覆盖。
+- **调用链**：`composer.switchProviderItem`（二次确认）→ `continueSessionWithProvider` → `ChatPanelHost.handleContinueSessionWithProvider` → `SessionManager.createSession(agentForProvider(base, providerId))`。
+- 接口契约见 `arch/contracts.md`；任务定位见 `arch/task-index-chat.md`。
+
 ## 4. 数据流 / 接口契约
 
-| 调用方 | 路由 / 入口 | 鉴权 | 关键字段 / 约定 |
-|---|---|---|---|
-| 扩展 ↔ agent 进程 | ACP over stdio JSON-RPC（`ClientSideConnection`） | `initialize` + `authenticate`（-32000） | 每个请求带 `sessionId`；`session/new\|load\|resume\|fork\|close\|delete` 等控制面调用串行，`prompt` 并发；声明 `session.compaction` 后压缩摘要/实时压缩走 `compaction_update` 并渲染为 compact 记录 |
-| 宿主 ↔ Chat webview / 偏好 | `postMessage`（`ui/chat/protocol.ts`）+ `workspaceState` + `ChatPanelHost.*UiPrefs` | CSP + nonce；`canSurfaceAccess` 限定 session；来源 surface 判 `main\|side` | `onDidReceiveMessage` 每个视图只有一个；`SurfaceKey = view\|editor\|side`，Side 见 `arch/chat-panel.md` §5.7；Main/Side 存储与分域见 `arch/chat-panel-state.md` §5.55；**页签分组**（`UiPrefs.tabGroups`：组定义 / 会话归属 / 收起）与 `tabOrder` 同为工作区级，见 `arch/chat-panel-state-1b.md` |
-| 宿主 ↔ Chat 快捷键 | `UiPrefs.shortcuts` → `uiPrefs`；设置面板 `setSetting(panel.shortcut.<action>)`；懒恢复 `trackRestore` → `restoreFinished` | 宿主校验、webview 仅在本面消费键盘事件 | action 为 scrollTop/scrollBottom/focusInput/previousSession/nextSession/closeSession/restoreClosed；值为规范组合键或 `null`（禁用），仅宿主逐项校验写入；Main/Side 共用，恢复结果定向回复来源面 |
-| 宿主 ↔ 自定义模型排序 / Dashboard | Chat：`setModelList` → `SettingItem.modelSync`；Dashboard：`postMessage` | Chat 宿主串行 CAS；Dashboard CSP + 命令白名单 | Chat `requestId` 匹配回执、基线含生效层/目标层/数组签名；Dashboard 见 `dashboard/DashboardModel.ts`，只投 `snapshot` |
-| 会话缓存 | `workspaceState`（`SessionHistoryStore`） | —— | key `vac.sessionHistory.v1`，**改名即丢历史**；每条可带 `additionalDirectories`（可选字段，旧记录无需迁移） |
-| 草稿页配置项快照 | `<globalStorage>/draft-options.json`（`ChatPanelHost.draftSnapshot` / `rememberAgentOptions`），`globalState` key `vac.draftOptions.v1` 仅兜旧数据 | —— | 按 agent 存最后见到的 `configOptions` + `availableCommands`；**文件为准**（Memento 按窗口缓存，多窗口会读到旧副本）；内存缺条目时按需重读文件；快照变化广播 `draftOptionsChanged`，打开的草稿用 `composer.noteDraftOptionsChanged` 重问 `listDraftOptions` |
-| 跨 IDE 全局配置 | `VAC_HOME/config.json`（默认 `~/.vac`，`GlobalSettings.ts`） | —— | 白名单键（`vac.customModels` / `vac.modelProviders`）；原子写（临时文件 + rename，0600）；顺序：工作区 > 用户 > 全局 > 默认；**`vac.modelProviders` 只认全局**（`SettingScope.GLOBAL_ONLY_SETTING_KEYS`） |
-| 提供商分组 / 会话路由 | `setProviderList` → `handleSetProviderList`（与 `setModelList` 同一 CAS 队列）；会话创建时 `createDraftAndSend.providerId` | 宿主串行 CAS | 每个提供商一条派生连接 `<agent>@<providerId>`：Claude 同进程（路由走会话 `_meta`），Codex 每提供商一进程；历史行带 `agentName`，重开经 `routeSessionAgent`；详见 `arch/task-index.md` |
-| 「Recently used」的删除 | `workspaceState`（`SessionHistoryStore`） | —— | key `vac.recentCwdDismissed.v1`（路径数组）；同一目录新建会话即自动移除 |
-| 会话恢复快照 | `globalState`（`ChatPanelHost.saveOpenSessions`） | —— | key `vac.openSessions.v1`；每条 `RecoverableSession` 可带 `app`（写入时的 IDE 标签），与当前环境相同的会在下发前剥掉，只用于标注 |
-| 模型切换诊断 | `SessionManager.noteModelChange` | —— | `model <旧> -> <新> (<source>)`，source = `session-response` / `set-response` / `notification`；只在值真的变化时写 |
-| 用量索引 | `globalStorageUri` 下 `usage-index.json` | —— | 原子写（临时文件 + rename），损坏则重建 |
-| 上下文用量（圆环 / Tip） | 宿主内存 `ChatPanelHost.contextStats` → `meta.usage` → webview | —— | **`used` 只由 `usage_update` 写**；`PromptResponse.usage` 是**本轮**累计（适配器轮次激活时重置），直接记成 `lastTurn`（本轮构成），并给 `history` 追加一个每轮采样点，绝不回写 `used`。`usage.parts`（最近一次调用的 input/output/cache 拆分）来自适配器 `_meta["_claude/usage"]`，圆环据此画「提示 / 输出」双色，缺失退回单色；`rateLimits` 取 `_meta["_claude/rateLimit"]` 每种 type 的最新一份；`subagentCostUsd` 来自 `AgentMapStore.totalCostUsd`；重启 / 重开历史后从 0 重新观察 |
-| agent API key | `SecretStorage`（`auth.ts`） | —— | key `vac.apiKey.<agent 名>`；登出（`vac.logoutAgent`）或被拒时删除；**绝不进 settings.json / 日志** |
-| 迁移提示“不再询问” | `globalState` | —— | key `vac.agentMigrationDismissed.v1` |
-
-**数据/单位铁律**：
-
-- 会话的 `cwd` 是**会话级**属性，与 agent 进程的 cwd 无关。
-- 终端输出按字节限长（`TailBuffer`），截断按 UTF-8 边界，不切半个字符。
-- Dashboard 的成本是**等价 API 成本估算**，订阅用户并不按此付费；未知模型计入 `unpriced` 而非 0 成本。
-
-### 4.1 `SessionManager` 事件契约
-
-订阅点集中在 `src/extension.ts`、`src/ui/**` 与 `src/dashboard` 的 host 适配。**改事件签名 = 改契约**，同步更新本表。
-
-> `available-commands-changed` / `config-options-changed` / `mode-changed` 这三条**由 core 直接消费 agent 推送产生**
-> （`SessionManager` 订阅 `SessionUpdateHandler`）——即"谁 emit 它们"不是面板的职责。UI 只订阅事件。
-> 早于 `session/new|load|resume` 响应到达的推送会先缓冲（`PendingSessionState`），随会话注册时落盘。
-
-| 事件 | 参数 | 说明 |
-|---|---|---|
-| `agent-connected` | (agentName) | 握手成功（此时可能还没有会话） |
-| `agent-disconnected` | (agentName) | 进程与它的全部会话都没了 |
-| `agent-error` / `agent-stderr` / `agent-closed` | (agentId, …) | 进程级事件，由 `AgentManager` 转发 |
-| `active-session-changed` | (sessionId \| null, agentName \| null) | **焦点**变化；唯一出口是 `focusSession()` |
-| `session-created` | (sessionId, agentName, origin: `'new'` \| `'load'` \| `'resume'` \| `'side'`) | `origin` 为追加参数，老订阅者不受影响；Side 不套用主会话默认配置与恢复快照 |
-| `session-closed` | (sessionId, agentName, reason: `'user'` \| `'agent-disconnected'`) | 关闭会话 / 断开 agent |
-| `turn-state-changed` | (sessionId, running) | 驱动 `vac.turnInProgress` 上下文键 |
-| `session-load-start` / `session-load-end` | (sessionId, agentName, ok) | 重放历史时的覆盖层 |
-| `mode-changed` / `model-changed` | (sessionId, id) | 旧 API 路径（无 configOptions 的 agent） |
-| `config-options-changed` | (sessionId, options \| null) | 新 API 路径，优先 |
-| `available-commands-changed` | (sessionId, commands) | 斜杠命令 |
-| `session-info-changed` | (sessionId, { title?, updatedAt? }) | 标题更新 |
+> **已拆分（2026-12-07，体量超 25,000 字）**：[`arch/contracts.md`](arch/contracts.md) ——
+> 消息路由 / Memento 契约 / `SessionManager` 事件契约都在那份分册。改接口、字段或事件签名时更新它。
 
 ---
 ## 5. 样式 / 资源分段地图

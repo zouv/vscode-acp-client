@@ -70,7 +70,42 @@ export const directoryMenuClient = `
 
   function choose(path) { applyPath(path); }
 
-  function makeRow(label, path, className, removable) {
+  /** 收藏状态（按目录同一性比较，与宿主的 directoryKey 同义）。 */
+  function isFavorite(path) {
+    return !!choices && listsPath(choices.favorites || [], path);
+  }
+
+  /**
+   * [CUSTOM- 收藏 / 取消收藏（2026-12-07）。点完本地立刻切图标并重绘，再请宿主持久化；
+   * 宿主回来一份新候选时以它为准确认。
+   */
+  function setFavorite(path, favorite) {
+    if (choices) {
+      var key = pathKey(path);
+      var next = [];
+      var list = choices.favorites || [];
+      for (var i = 0; i < list.length; i++) {
+        if (pathKey(list[i]) !== key) { next.push(list[i]); }
+      }
+      if (favorite) { next.push(path); }
+      choices.favorites = next;
+    }
+    render();
+    NS.bridge.post({ type: 'setDirectoryFavorite', path: path, favorite: !!favorite });
+  }
+
+  /** 行右侧的小按钮（收藏 / 删除），共用一套按钮与图标的规格。 */
+  function actionButton(className, title, ariaLabel, iconName, iconClass) {
+    var btn = NS.dom.el('button', className);
+    btn.type = 'button';
+    btn.title = title;
+    if (ariaLabel) { btn.setAttribute('aria-label', ariaLabel); }
+    var icon = NS.icons && NS.icons.icon ? NS.icons.icon(iconName, iconClass) : null;
+    if (icon) { btn.appendChild(icon); } else { btn.textContent = '\\u00d7'; }
+    return btn;
+  }
+
+  function makeRow(label, path, className, actions) {
     var item = NS.dom.el('button', 'outline-item' + (className ? ' ' + className : ''));
     item.type = 'button';
     if (path) { item.setAttribute('data-cwd-choice', path); item.setAttribute('title', path); }
@@ -84,33 +119,54 @@ export const directoryMenuClient = `
       render();
       NS.bridge.post({ type: 'pickDirectory' });
     });
-    if (!removable || !path) { return item; }
+    if (!actions || !path) { return item; }
     // [CUSTOM- 「Recently used」行右侧的删除（2026-10-28）。button 不能嵌 button，
-    // 所以行的两个动作是**兄弟**：主按钮 + 删除按钮，外面套一层 flex 的 .outline-row。
+    // 所以行的动作是**兄弟**：主按钮 + 收藏/删除按钮，外面套一层 flex 的 .outline-row。
     // 点完本地立刻拿掉这一行（不等往返），宿主那边记下"不想再看到"并重发候选。
     var row = NS.dom.el('div', 'outline-row');
     row.appendChild(item);
-    var remove = NS.dom.el('button', 'outline-remove');
-    remove.type = 'button';
-    remove.title = 'Remove from this list';
-    remove.setAttribute('aria-label', 'Remove ' + path + ' from recently used');
-    var icon = NS.icons && NS.icons.icon ? NS.icons.icon('trash', 'outline-remove-icon') : null;
-    if (icon) { remove.appendChild(icon); } else { remove.textContent = '\\u00d7'; }
-    remove.addEventListener('click', function (event) {
-      event.preventDefault();
-      event.stopPropagation();
-      removeRecent(path);
-    });
-    row.appendChild(remove);
+    if (actions.favorite) {
+      var favorite = isFavorite(path);
+      var toggle = actionButton(
+        'outline-favorite' + (favorite ? ' on' : ''),
+        favorite ? 'Remove from favorites' : 'Add to favorites',
+        (favorite ? 'Remove ' : 'Add ') + path + (favorite ? ' from favorites' : ' to favorites'),
+        favorite ? 'starFilled' : 'star',
+        'outline-favorite-icon',
+      );
+      toggle.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        setFavorite(path, !favorite);
+      });
+      row.appendChild(toggle);
+    }
+    if (actions.remove) {
+      var fromFavorites = actions.remove === 'favorite';
+      var remove = actionButton(
+        'outline-remove' + (fromFavorites ? ' outline-remove-favorite' : ''),
+        fromFavorites ? 'Remove from favorites' : 'Remove from this list',
+        'Remove ' + path + (fromFavorites ? ' from favorites' : ' from recently used'),
+        fromFavorites ? 'starFilled' : 'trash',
+        'outline-remove-icon',
+      );
+      remove.addEventListener('click', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (fromFavorites) { removeFavorite(path); } else { removeRecent(path); }
+      });
+      row.appendChild(remove);
+    }
     return row;
   }
 
   /** 从「Recently used」里删掉一条：本地先移除，再让宿主持久化并回一份新候选。 */
   function removeRecent(path) {
     if (choices && choices.recent) {
+      var key = pathKey(path);
       var next = [];
       for (var i = 0; i < choices.recent.length; i++) {
-        if (choices.recent[i] !== path) { next.push(choices.recent[i]); }
+        if (pathKey(choices.recent[i]) !== key) { next.push(choices.recent[i]); }
       }
       choices.recent = next;
     }
@@ -118,11 +174,28 @@ export const directoryMenuClient = `
     NS.bridge.post({ type: 'removeRecentDirectory', path: path });
   }
 
-  function group(label, paths, removable) {
+  /** 从「Favorites」里删掉一条（与 removeRecent 同形）。 */
+  function removeFavorite(path) {
+    if (choices && choices.favorites) {
+      var key = pathKey(path);
+      var next = [];
+      for (var i = 0; i < choices.favorites.length; i++) {
+        if (pathKey(choices.favorites[i]) !== key) { next.push(choices.favorites[i]); }
+      }
+      choices.favorites = next;
+    }
+    render();
+    NS.bridge.post({ type: 'setDirectoryFavorite', path: path, favorite: false });
+  }
+
+  function group(label, paths, removeKind, withFavorite) {
     if (!paths || paths.length === 0) { return; }
     listEl.appendChild(NS.dom.el('div', 'outline-group', label));
     for (var i = 0; i < paths.length; i++) {
-      listEl.appendChild(makeRow(paths[i], paths[i], '', removable === true));
+      listEl.appendChild(makeRow(paths[i], paths[i], '', {
+        remove: removeKind || null,
+        favorite: withFavorite === true,
+      }));
     }
   }
 
@@ -220,11 +293,12 @@ export const directoryMenuClient = `
     if (pending) { return; }
 
     var folders = filteredPaths((choices && choices.workspaceFolders) || []);
+    var favorites = filteredPaths((choices && choices.favorites) || []);
     var recent = filteredPaths((choices && choices.recent) || []);
     var draft = currentDraft();
     var direct = directPath();
     var directUsable = !!query && looksLikeDirectoryPath(direct);
-    var candidates = folders.concat(recent);
+    var candidates = folders.concat(favorites, recent);
 
     if (query && candidates.length === 0) {
       var shown = query.length > 80 ? query.slice(0, 80) + '\\u2026' : query;
@@ -252,7 +326,8 @@ export const directoryMenuClient = `
       listEl.appendChild(NS.dom.el('div', 'outline-group',
         'This session will be created in: ' + ((draft && draft.cwd) || 'the default directory')));
       group('Workspace folders', folders);
-      group('Recently used', recent, true);
+      group('Favorites', favorites, 'favorite');
+      group('Recently used', recent, 'recent', true);
       listEl.appendChild(makeRow('Browse\\u2026', null, 'outline-browse'));
       return;
     }
@@ -260,7 +335,8 @@ export const directoryMenuClient = `
     // A session that has already started cannot have its directory changed: the
     // protocol fixes it at creation, so the candidates below open a NEW draft instead.
     group('Workspace folders', folders);
-    group('Recently used', recent, true);
+    group('Favorites', favorites, 'favorite');
+    group('Recently used', recent, 'recent', true);
     listEl.appendChild(makeRow('Another directory\\u2026', null, 'outline-browse'));
   }
 

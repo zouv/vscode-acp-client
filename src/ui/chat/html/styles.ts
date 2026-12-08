@@ -97,6 +97,9 @@ export function styles(): string {
          浏览器取更小的那个，所以 composer.ts 不需要知道视口有多高。 */
     --vac-composer-max: 720px;
     --vac-input-max-h: min(320px, 38vh);
+    /* [CUSTOM- 2026-12-08] 用户消息卡片最大高度：超长正文在卡片内滚动，
+       避免一条复制来的长记录把整个记录区撑满。0/none 由 composer.applyUiPrefs 覆盖。 */
+    --vac-user-msg-max-h: min(360px, 50vh);
   }
 
   /* [CUSTOM- 待恢复的 tab（本地页，宿主里还没有它）：与草稿同族但**不是**新会话 ——
@@ -647,16 +650,31 @@ export function styles(): string {
      否则用户永远不知道这个列表可以清。 */
   .outline-row { display: flex; align-items: center; }
   .outline-row > .outline-item { flex: 1; min-width: 0; width: auto; }
+  /* [CUSTOM- 收藏（星）与删除（垃圾桶）并排：收藏在左、删除在右。
+     两者共用同一套按钮规格，只有颜色与间距不同。 */
+  .outline-favorite,
   .outline-remove {
     flex: none; display: inline-flex; align-items: center; justify-content: center;
-    width: 22px; height: 22px; margin-right: 4px; padding: 0;
+    width: 22px; height: 22px; padding: 0;
     border: none; border-radius: 3px; cursor: pointer;
     background: transparent; color: var(--vscode-descriptionForeground);
   }
+  .outline-favorite { margin-right: 2px; }
+  .outline-remove { margin-right: 4px; }
+  .outline-favorite:hover,
   .outline-remove:hover {
     background: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
     color: var(--vscode-foreground);
   }
+  /* 已收藏：星形实心 + 高亮色（主题没有图表黄时退回链接色）。 */
+  .outline-favorite.on {
+    color: var(--vscode-charts-yellow, var(--vscode-textLink-foreground, var(--vscode-foreground)));
+  }
+  /* 收藏分组行右侧的移除按钮本身就是实心星：颜色与「已收藏」一致。 */
+  .outline-remove-favorite {
+    color: var(--vscode-charts-yellow, var(--vscode-textLink-foreground, var(--vscode-foreground)));
+  }
+  .outline-favorite-icon, .outline-favorite-icon svg,
   .outline-remove-icon, .outline-remove-icon svg { display: block; width: 12px; height: 12px; }
   .outline-item.active {
     background: var(--vscode-list-activeSelectionBackground);
@@ -1284,6 +1302,9 @@ export function styles(): string {
     color: var(--vscode-button-foreground);
     padding: 6px 10px; border-radius: 8px;
     white-space: pre-wrap; word-break: break-word;
+    /* [CUSTOM- 2026-12-08] 长消息在卡片内滚动（设置面板可调；0 = 不限制）。 */
+    max-height: var(--vac-user-msg-max-h);
+    overflow: auto;
   }
   /* 折叠时背景与内边距在 details 上，summary 只是它的第一行——必须抹掉，
      否则会出现两层内边距 / 两层背景。 */

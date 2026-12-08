@@ -61,6 +61,12 @@ export const composerClient = `
     // 模型本身经 agent 的 '_meta.extraModels' 注入进入 model 配置项（见 SessionManager），
     // 这里只拿它做**显示名映射**：agent 把自定义模型列为裸 id，optionLabel 据此显示成 name。
     customModels: [],
+    // [CUSTOM- 2026-12-08 「Agent default」这一组的自定义模型（跨连接共享）。
+    // 提供商会话里 customModels 是当前提供商的模型，这一份才是切回默认连接时要用的。
+    defaultCustomModels: [],
+    // [CUSTOM- 2026-12-08 提供商会话里，「Agent default」分组要显示的 agent 模型候选
+    // （来自宿主对基础 agent 的快照；切换提供商时不让它退化成只有一条 Continue）。
+    agentDefaultModels: [],
     // [CUSTOM- 草稿页可选的提供商分组（宿主按 agent 的协议过滤）。
     modelProviders: [],
     // [CUSTOM- 会话所属提供商（meta.providerId）；非空时模型候选只属于它，也不接受全局
@@ -68,6 +74,11 @@ export const composerClient = `
     providerId: null,
     // [CUSTOM- 会话所属提供商的显示名（meta.providerName），用于 "(Provider) 模型" 标签。
     providerName: null,
+    // [CUSTOM- 2026-12-08 草稿的初始 agent 可能是派生连接；这两个字段来自 draftOptions，
+    // 只用于"还没选模型时"的显示，选了模型后以选择为准。
+    draftProviderId: null,
+    draftProviderName: null,
+    baseAgentName: null,
     // [CUSTOM- 当前 agent 是否接受 '_meta.extraModels'（来自 meta / draftOptions）。
     // false 时即便设置里配了别名也不进模型候选——Codex 不认这些 id。
     customModelsSupported: false,
@@ -473,11 +484,18 @@ export const composerClient = `
         // [CUSTOM- 草稿页显式勾选的额外根目录（additionalDirectories）。
         additionalDirectories: state.additionalDirectories
       };
-      // The session is created with the configured default agent; omit the key
-      // when no default is known so the host falls back to its own resolution.
-      if (state.agentName) { outbound.agentName = state.agentName; }
-      // [CUSTOM- 选中了某个提供商的模型时才带 providerId（不改变原有消息形状）。
+      // [CUSTOM- 2026-12-08] 草稿页显式选了模型时，目标 agent 由**模型分组**决定：
+      // · Agent default 模型 → 基础 agent（providerId 缺省）；
+      // · 提供商模型 → 基础 agent + providerId。
+      // 没选模型时沿用草稿初始 agent（可能是派生连接，来自 New Session in This Folder）。
       var chosenProvider = draftProviderId();
+      var selected = selectedModelValue();
+      if (selected !== null && state.baseAgentName) {
+        outbound.agentName = state.baseAgentName;
+      } else if (state.agentName) {
+        outbound.agentName = state.agentName;
+      }
+      // [CUSTOM- 选中了某个提供商的模型时才带 providerId（不改变原有消息形状）。
       if (chosenProvider) { outbound.providerId = chosenProvider; }
       NS.bridge.post(outbound);
       // [CUSTOM- 回车立刻要看得见反应：文字先存进草稿表（失败时 failDraft 原样还原），
@@ -1119,9 +1137,18 @@ export const composerClient = `
       if (providerHit !== null) { return providerHit; }
       // 提供商会话：无论别名表里有没有这条，都带上提供商前缀（名字缺失时退回 id）——
       // 否则会显示成 Agent default 那组里的别名，看起来像"选错了供应商"。
-      if (state.providerId) {
+      // [CUSTOM- 2026-12-08] 草稿页：选了模型时以**选择**为准（Agent default 模型不带前缀，
+      // 提供商模型带前缀）；还没选时沿用草稿初始 agent 的提供商。
+      var selected = state.draft ? selectedModelValue() : null;
+      var providerId = state.draft
+        ? (selected !== null ? draftProviderId() : state.draftProviderId)
+        : state.providerId;
+      if (providerId) {
+        var providerName = state.draft
+          ? (selected !== null ? providerNameOf(providerId) : (state.draftProviderName || providerId))
+          : (state.providerName || providerId);
         var ownName = customModelName(value);
-        return '(' + (state.providerName || state.providerId) + ') '
+        return '(' + providerName + ') '
           + (ownName !== null ? ownName : String(value));
       }
       var customName = customModelName(value);
@@ -1146,6 +1173,11 @@ export const composerClient = `
     var custom = state.customModels || [];
     for (var i = 0; i < custom.length; i++) {
       if (String(custom[i].modelId) === String(modelId)) { return custom[i]; }
+    }
+    // [CUSTOM- 2026-12-08] 提供商会话 / 草稿的「Agent default」分组用 defaultCustomModels。
+    var defaults = state.defaultCustomModels || [];
+    for (var j = 0; j < defaults.length; j++) {
+      if (String(defaults[j].modelId) === String(modelId)) { return defaults[j]; }
     }
     return null;
   }
@@ -1225,13 +1257,16 @@ export const composerClient = `
     btn.type = 'button';
     // [CUSTOM- 草稿页的选择器不是"现有会话的设置"，而是"这条消息将要创建的那个
     // 会话的选择"——不说清楚，按钮上显示的值（来自该 agent 上一次会话）会被当成新会话已有的值。
+    var label = optionLabel(option);
     var hint = option.description || option.name || option.id;
-    btn.title = state.draft ? 'For the session this message creates: ' + hint : hint;
+    // [CUSTOM- 模型名可能被省略号截断，tip 里始终给出完整名称（附上选项说明）。
+    var tip = label && hint && hint !== label ? label + ' — ' + hint : (label || hint);
+    btn.title = state.draft ? 'For the session this message creates: ' + tip : tip;
     var glyph = NS.icons && NS.icons.icon
       ? NS.icons.icon(iconFor(option.category), 'picker-icon')
       : null;
     if (glyph) { btn.appendChild(glyph); }
-    btn.appendChild(NS.dom.el('span', 'picker-label', optionLabel(option)));
+    btn.appendChild(NS.dom.el('span', 'picker-label', label));
     wrap.appendChild(btn);
 
     var menu = NS.dom.el('div', 'picker-menu');
@@ -1285,9 +1320,8 @@ export const composerClient = `
 
   /**
    * [CUSTOM- 会话（或没有提供商可选的草稿）的模型菜单：
-   * · 提供商连接 → 只有该提供商一段（值就是裸 modelId，set_config_option 直接接受）；
-   * · 否则 → 「Agent default」一段：agent 的候选 + 设置里的自定义模型（它们经
-   *   _meta.extraModels 在创建会话时注入过，所以对这条连接有效）。
+   * · 当前连接段：提供商连接 → 只有该提供商的模型；Agent 默认 → agent 候选 + 自定义模型。
+   * · 其它提供商段（2026-12-07）：选中 = 弹二次确认后在目标连接上新开会话。
    * 列表为空时给一句说明，而不是一个空白框。
    */
   function renderModelMenu(menu, option) {
@@ -1296,43 +1330,106 @@ export const composerClient = `
       var models = state.customModels || [];
       if (models.length === 0) {
         menu.appendChild(menuNote('No models are configured for this provider. Add them under Settings > Model providers.'));
-        return;
+      } else {
+        for (var m = 0; m < models.length; m++) {
+          var model = models[m];
+          if (!model || !model.modelId) { continue; }
+          menu.appendChild(markGroupItem(menuItem(menu, option, model.modelId,
+            model.name || model.modelId, model.description || '')));
+        }
+      }
+    } else {
+      var shown = option;
+      if (NS.modelOrder) {
+        // 会话里也补上设置过的自定义模型：它们在 session/new 时经 '_meta.extraModels' 注入过，
+        // 只是 agent 的 model 选项不一定把它们列出来（用户看到的正是"菜单里没有当前模型"）。
+        if (NS.modelOrder.withCustomModels && state.customModelsSupported) {
+          shown = NS.modelOrder.withCustomModels(option, state.customModels);
+        }
+        if (NS.modelOrder.orderOption) { shown = NS.modelOrder.orderOption(shown, state.customModels); }
+      }
+      var entries = shown.options || [];
+      var items = [];
+      for (var i = 0; i < entries.length; i++) {
+        var entry = entries[i];
+        if (entry && entry.options) {
+          for (var j = 0; j < entry.options.length; j++) { items.push(entry.options[j]); }
+        } else if (entry) {
+          items.push(entry);
+        }
+      }
+      providerGroupHeader(menu, 'Agent default', 'agent');
+      if (items.length === 0) {
+        menu.appendChild(menuNote('The agent reported no models for this session.'));
+      } else {
+        for (var k = 0; k < items.length; k++) {
+          if (!items[k] || items[k].value === undefined) { continue; }
+          menu.appendChild(markGroupItem(menuItem(menu, option, items[k].value, items[k].name, items[k].description || '')));
+        }
+      }
+    }
+    renderOtherProviderModels(menu, option);
+  }
+
+  /**
+   * [CUSTOM- 已开始的会话：列出**其它**提供商的模型（2026-12-07）。
+   * 点击任何一条 → 先弹二次确认（要新开会话），再发 continueSessionWithProvider。
+   */
+  function renderOtherProviderModels(menu, option) {
+    if (!NS.modelOrder || !NS.modelOrder.encodeProviderModel) { return; }
+    var providers = state.modelProviders || [];
+    var current = state.providerId || null;
+    for (var p = 0; p < providers.length; p++) {
+      var provider = providers[p];
+      if (!provider || provider.id === current) { continue; }
+      var models = Object.prototype.toString.call(provider.models) === '[object Array]' ? provider.models : [];
+      var compatible = provider.compatible !== false;
+      var protocols = Object.prototype.toString.call(provider.protocols) === '[object Array]'
+        ? provider.protocols : null;
+      providerGroupHeader(menu, provider.name || provider.id,
+        protocols && protocols.length > 0 ? protocols.join(' + ') : provider.apiType);
+      if (!compatible) {
+        menu.appendChild(menuNote(provider.apiType === 'openai'
+          ? 'OpenAI (Responses) provider — only available to Codex agents.'
+          : 'Anthropic provider — only available to Claude agents.'));
+        continue;
+      }
+      if (models.length === 0) {
+        menu.appendChild(menuNote('No models yet — add them under Settings > Model providers.'));
+        continue;
       }
       for (var m = 0; m < models.length; m++) {
         var model = models[m];
         if (!model || !model.modelId) { continue; }
-        menu.appendChild(markGroupItem(menuItem(menu, option, model.modelId,
-          model.name || model.modelId, model.description || '')));
-      }
-      return;
-    }
-    var shown = option;
-    if (NS.modelOrder) {
-      // 会话里也补上设置过的自定义模型：它们在 session/new 时经 '_meta.extraModels' 注入过，
-      // 只是 agent 的 model 选项不一定把它们列出来（用户看到的正是"菜单里没有当前模型"）。
-      if (NS.modelOrder.withCustomModels && state.customModelsSupported) {
-        shown = NS.modelOrder.withCustomModels(option, state.customModels);
-      }
-      if (NS.modelOrder.orderOption) { shown = NS.modelOrder.orderOption(shown, state.customModels); }
-    }
-    var entries = shown.options || [];
-    var items = [];
-    for (var i = 0; i < entries.length; i++) {
-      var entry = entries[i];
-      if (entry && entry.options) {
-        for (var j = 0; j < entry.options.length; j++) { items.push(entry.options[j]); }
-      } else if (entry) {
-        items.push(entry);
+        var value = NS.modelOrder.encodeProviderModel(provider.id, model.modelId);
+        menu.appendChild(markGroupItem(
+          switchProviderItem(menu, option, value, model.name || model.modelId, model.description || '')));
       }
     }
+    // Agent 默认路由（当前在提供商连接上时才列）：点击 = 回到默认连接新开会话。
+    // [CUSTOM- 2026-12-08] 这里必须显示**完整模型列表**（基础 agent 的候选 + 全局自定义模型），
+    // 而不是只剩一条 Continue —— 用户切到提供商后仍然要能从这里选回默认路由的任意模型。
+    if (!current) { return; }
+    var baseOption = Object.assign({}, option, {
+      options: Object.prototype.toString.call(state.agentDefaultModels) === '[object Array]'
+        ? state.agentDefaultModels : [],
+    });
+    var baseItems = agentDefaultItems(baseOption);
     providerGroupHeader(menu, 'Agent default', 'agent');
-    if (items.length === 0) {
-      menu.appendChild(menuNote('The agent reported no models for this session.'));
+    if (baseItems.length === 0) {
+      menu.appendChild(markGroupItem(
+        switchProviderItem(menu, option, 'vac-agent-default', 'Continue on Agent default', '')));
       return;
     }
-    for (var k = 0; k < items.length; k++) {
-      if (!items[k] || items[k].value === undefined) { continue; }
-      menu.appendChild(markGroupItem(menuItem(menu, option, items[k].value, items[k].name, items[k].description || '')));
+    for (var b = 0; b < baseItems.length; b++) {
+      var baseItem = baseItems[b];
+      if (!baseItem || baseItem.value === undefined) { continue; }
+      menu.appendChild(markGroupItem(
+        switchProviderItem(menu, option, baseItem.value, baseItem.name, baseItem.description || '', {
+          providerId: null,
+          modelId: baseItem.value,
+          providerName: 'Agent default',
+        })));
     }
   }
 
@@ -1377,12 +1474,17 @@ export const composerClient = `
     }
   }
 
-  /** 「Agent default」一段：agent 自己的候选（按设置顺序重排）+ 自定义模型。 */
-  function renderAgentDefaultModels(menu, option) {
+  /**
+   * 「Agent default」这一段的候选（agent 自己的模型 + 全局自定义模型）。
+   * [CUSTOM- 2026-12-08] 提供商会话里 state.customModels 是当前提供商的模型，
+   * 这里必须用 state.defaultCustomModels，否则会把提供商模型重复列进默认分组。
+   */
+  function agentDefaultItems(option) {
     var shown = option;
+    var custom = state.defaultCustomModels || [];
     if (NS.modelOrder) {
-      if (NS.modelOrder.withCustomModels) { shown = NS.modelOrder.withCustomModels(option, state.customModels); }
-      if (NS.modelOrder.orderOption) { shown = NS.modelOrder.orderOption(shown, state.customModels); }
+      if (NS.modelOrder.withCustomModels) { shown = NS.modelOrder.withCustomModels(option, custom); }
+      if (NS.modelOrder.orderOption) { shown = NS.modelOrder.orderOption(shown, custom); }
     }
     var entries = shown.options || [];
     var items = [];
@@ -1394,6 +1496,12 @@ export const composerClient = `
         items.push(entry);
       }
     }
+    return items;
+  }
+
+  /** 「Agent default」一段：agent 自己的候选（按设置顺序重排）+ 自定义模型。 */
+  function renderAgentDefaultModels(menu, option) {
+    var items = agentDefaultItems(option);
     if (items.length === 0) {
       // 提供商都在下面：这一段至少留个抬头，否则用户看不出这是"默认路由"。
       if ((state.modelProviders || []).length > 0) { providerGroupHeader(menu, 'Agent default', 'agent'); }
@@ -1463,6 +1571,69 @@ export const composerClient = `
         sessionId: state.sessionId,
         configId: option.id,
         value: String(value)
+      });
+    });
+    return item;
+  }
+
+  /**
+   * [CUSTOM- 换提供商的菜单项（2026-12-07）：与 menuItem 同形，但点击后**先弹二次确认**
+   * （新开会话是重操作），确认后才发 continueSessionWithProvider。
+   */
+  function switchProviderItem(menu, option, value, label, description, target) {
+    var item = NS.dom.el('button', 'picker-item', '');
+    item.type = 'button';
+    var body = NS.dom.el('span', 'picker-item-body');
+    body.appendChild(NS.dom.el('span', 'picker-item-label', label));
+    if (description) {
+      body.appendChild(NS.dom.el('span', 'picker-item-desc', description));
+      item.title = description;
+    }
+    item.appendChild(body);
+    item.setAttribute('aria-pressed', 'false');
+    item.addEventListener('click', function (event) {
+      event.stopPropagation();
+      closeMenus();
+      // [CUSTOM- 2026-12-08] target 用于「Agent default」分组的模型：它的值不是
+      // vac-provider: 编码，必须显式给出 providerId=null + modelId。
+      var hit = target ? null : NS.modelOrder.providerModelOf(state.modelProviders, value);
+      var providerName = target
+        ? (target.providerName || 'Agent default')
+        : (hit ? (hit.provider.name || hit.provider.id) : 'Agent default');
+      var modelId = target ? target.modelId : (hit ? hit.model.modelId : null);
+      var providerId = target ? target.providerId : (hit ? hit.provider.id : null);
+      var switchLabel = (target || hit) && label ? providerName + ' · ' + label : providerName;
+      if (NS.popover && NS.popover.confirm) {
+        NS.popover.confirm({
+          title: 'Switch model provider',
+          message: 'Switching to ' + switchLabel + ' starts a new session in this directory. '
+            + 'The current session stays open. Continue?',
+          confirmLabel: 'New session',
+          cancelLabel: 'Cancel',
+          // [CUSTOM- 2026-12-08 交接上下文是可选项：默认带上最近几条对话，
+          // 取消勾选则只新建一个空会话（不替用户多花 token）。
+          checkboxLabel: 'Copy the recent conversation into the new session',
+          checkboxChecked: true,
+          anchor: item,
+          event: event,
+          onConfirm: function (checked) {
+            NS.bridge.post({
+              type: 'continueSessionWithProvider',
+              sessionId: state.sessionId,
+              providerId: providerId || undefined,
+              modelId: modelId || undefined,
+              copyContext: checked === true,
+            });
+          },
+        });
+        return;
+      }
+      NS.bridge.post({
+        type: 'continueSessionWithProvider',
+        sessionId: state.sessionId,
+        providerId: providerId || undefined,
+        modelId: modelId || undefined,
+        copyContext: false,
       });
     });
     return item;
@@ -1885,6 +2056,15 @@ export const composerClient = `
     stashDraft();
     state.sessionId = null;
     state.agentName = draft ? (draft.agentName || null) : null;
+    // [CUSTOM- 2026-12-08] 草稿不是提供商会话：不清掉上一个会话的 providerId 会让
+    // 模型按钮显示成 "(GS) 模型名"，看起来像建到了错误的连接上（实际路由没变）。
+    state.providerId = null;
+    state.providerName = null;
+    state.draftProviderId = null;
+    state.draftProviderName = null;
+    state.baseAgentName = null;
+    state.defaultCustomModels = [];
+    state.agentDefaultModels = [];
     state.running = false;
     state.loading = false;
     state.draft = draft ? { draftId: draft.draftId, cwd: draft.cwd || null } : null;
@@ -1946,6 +2126,17 @@ export const composerClient = `
     // [CUSTOM- 自定义模型随草稿选项一起到；该 agent 不接受 '_meta.extraModels' 时清空。
     state.customModelsSupported = payload.customModelsSupported === true;
     state.customModels = state.customModelsSupported ? (payload.customModels || []) : [];
+    state.defaultCustomModels = state.customModelsSupported
+      ? (Object.prototype.toString.call(payload.defaultCustomModels) === '[object Array]'
+        ? payload.defaultCustomModels : (payload.customModels || []))
+      : [];
+    state.agentDefaultModels = [];
+    state.draftProviderId = typeof payload.providerId === 'string' && payload.providerId
+      ? payload.providerId : null;
+    state.draftProviderName = typeof payload.providerName === 'string' && payload.providerName
+      ? payload.providerName : null;
+    state.baseAgentName = typeof payload.baseAgentName === 'string' && payload.baseAgentName
+      ? payload.baseAgentName : null;
     // [CUSTOM- 可选提供商（草稿页模型菜单按它分组）。
     state.modelProviders = Object.prototype.toString.call(payload.modelProviders) === '[object Array]'
       ? payload.modelProviders : [];
@@ -2040,6 +2231,33 @@ export const composerClient = `
     return null;
   }
 
+  /**
+   * [CUSTOM- 2026-12-08] 草稿页上用户显式选过的模型值（裸 id 或 provider 编码），
+   * 没选过返回 null。用来区分"没选模型（沿用草稿初始 agent）"与
+   * "选了 Agent default 模型（回到基础 agent 连接）"。
+   */
+  function selectedModelValue() {
+    var options = state.configOptions || [];
+    for (var i = 0; i < options.length; i++) {
+      var option = options[i];
+      if (!option || option.category !== 'model') { continue; }
+      if (!Object.prototype.hasOwnProperty.call(selections, option.id)) { continue; }
+      return String(selections[option.id]);
+    }
+    return null;
+  }
+
+  /** 提供商 id → 显示名（模型按钮的 "(Provider)" 前缀）。 */
+  function providerNameOf(id) {
+    var providers = state.modelProviders || [];
+    for (var i = 0; i < providers.length; i++) {
+      if (providers[i] && String(providers[i].id) === String(id)) {
+        return providers[i].name || providers[i].id;
+      }
+    }
+    return String(id);
+  }
+
   /** The user picked a directory for the focused draft. */
   function updateDraftCwd(draftId, cwd) {
     if (!state.draft || state.draft.draftId !== draftId) { return; }
@@ -2122,8 +2340,17 @@ export const composerClient = `
       // [CUSTOM- 自定义模型别名（来自宿主 meta）；只对接受 '_meta.extraModels' 的 agent 生效。
       state.customModelsSupported = meta.customModelsSupported === true;
       state.customModels = state.customModelsSupported ? (meta.customModels || []) : [];
-      // [CUSTOM- 会话里的提供商已锁定：不再给可选项（换提供商要新建会话）。
-      state.modelProviders = [];
+      state.defaultCustomModels = state.customModelsSupported
+        ? (Object.prototype.toString.call(meta.defaultCustomModels) === '[object Array]'
+          ? meta.defaultCustomModels
+          : (meta.providerId ? [] : (meta.customModels || [])))
+        : [];
+      state.agentDefaultModels = Object.prototype.toString.call(meta.agentDefaultModels) === '[object Array]'
+        ? meta.agentDefaultModels : [];
+      // [CUSTOM- 会话里的提供商候选（2026-12-07）：与草稿页同一份，选中其它提供商的模型
+      // 会先弹二次确认、再在目标连接上新开会话（continueSessionWithProvider）。
+      state.modelProviders = Object.prototype.toString.call(meta.modelProviders) === '[object Array]'
+        ? meta.modelProviders : [];
       state.providerId = typeof meta.providerId === 'string' && meta.providerId ? meta.providerId : null;
       state.providerName = typeof meta.providerName === 'string' && meta.providerName ? meta.providerName : null;
       // [CUSTOM- 消息级 fork：Fork/Rewind 菜单据此提示当前 agent 支不支持。
@@ -2134,6 +2361,8 @@ export const composerClient = `
       state.additionalDirectories = [];
       state.customModels = [];
       state.customModelsSupported = false;
+      state.defaultCustomModels = [];
+      state.agentDefaultModels = [];
       state.modelProviders = [];
       state.providerId = null;
       state.providerName = null;
@@ -2171,7 +2400,16 @@ export const composerClient = `
     // [CUSTOM- 自定义模型别名（来自宿主 meta）。
     state.customModelsSupported = meta.customModelsSupported === true;
     state.customModels = state.customModelsSupported ? (meta.customModels || []) : [];
-    state.modelProviders = [];
+    state.defaultCustomModels = state.customModelsSupported
+      ? (Object.prototype.toString.call(meta.defaultCustomModels) === '[object Array]'
+        ? meta.defaultCustomModels
+        : (meta.providerId ? [] : (meta.customModels || [])))
+      : [];
+    state.agentDefaultModels = Object.prototype.toString.call(meta.agentDefaultModels) === '[object Array]'
+      ? meta.agentDefaultModels : [];
+    // [CUSTOM- 会话里的提供商候选（2026-12-07，与 setFocus 同一份）。
+    state.modelProviders = Object.prototype.toString.call(meta.modelProviders) === '[object Array]'
+      ? meta.modelProviders : [];
     // [CUSTOM- 能力位（见 setFocus 的同名处理）。
     if (typeof meta.steering === 'boolean') { state.steering = meta.steering; }
     state.messageFork = meta.messageFork === true;
@@ -2218,6 +2456,12 @@ export const composerClient = `
     // （模型还可能是某家提供商的模型）：留着会在建会话时被当成坏值静默跳过。
     if (next !== state.agentName) { selections = {}; }
     state.agentName = next;
+    // [CUSTOM- 2026-12-08] 草稿换 agent 后，旧的 providerId 同样不再适用。
+    state.providerId = null;
+    state.providerName = null;
+    state.draftProviderId = null;
+    state.draftProviderName = null;
+    state.baseAgentName = null;
     var request = { type: 'listDraftOptions', draftId: state.draft.draftId };
     if (state.agentName) { request.agentName = state.agentName; }
     NS.bridge.post(request);
@@ -2299,11 +2543,17 @@ export const composerClient = `
     if (!document.body || !document.body.style || !document.body.style.setProperty) { return; }
     var width = Number(prefs.composerMaxWidth);
     var height = Number(prefs.inputMaxHeight);
+    var userHeight = Number(prefs.userMessageMaxHeight);
     if (isFinite(width) && width > 0) {
       document.body.style.setProperty('--vac-composer-max', width + 'px');
     }
     if (isFinite(height) && height > 0) {
       document.body.style.setProperty('--vac-input-max-h', 'min(' + height + 'px, 38vh)');
+    }
+    // [CUSTOM- 2026-12-08] 用户消息卡片最大高度：0 = 不限制（用 none 清掉默认值）。
+    if (isFinite(userHeight)) {
+      document.body.style.setProperty('--vac-user-msg-max-h',
+        userHeight > 0 ? 'min(' + userHeight + 'px, 50vh)' : 'none');
     }
   }
 

@@ -8,7 +8,8 @@
 > | 本文件 | 面板骨架与消息纪律、安全、子 agent、主双面与 Side surface、大纲、引导条、Agent map（§5.57）、右栏 Details（§5.58）；性能/审计保留跳转入口 | §5.1–§5.12、§5.57–§5.58 |
 > | [chat-performance.md](./chat-performance.md) | 长会话、流式 Markdown 尾块与原生正文渲染窗口 | §5.10 |
 > | [chat-panel-audit.md](./chat-panel-audit.md) | 历史面板审计结论与风险 | §5.12 |
-> | [chat-panel-sessions.md](./chat-panel-sessions.md) | 会话目录与重开路径、历史选择器过滤、会话恢复 | §5.13–§5.15、§5.24、§5.48 |
+> | [chat-panel-sessions.md](./chat-panel-sessions.md) | 会话目录与重开路径、会话恢复 | §5.13–§5.15、§5.48 |
+> | [chat-panel-history-dirs.md](./chat-panel-history-dirs.md) | 历史选择器的目录过滤（目录同一性 / 候选 / 筛选） | §5.24 |
 > | [chat-panel-records.md](./chat-panel-records.md) | 记录区：折叠 / 时间 / 渲染 / 右键 / 置顶 / 文件引用呈现 / 上下文压缩 compact 行 | §5.16–§5.23、§5.25–§5.26、§5.29–§5.30、§5.41、§5.47、§5.49–§5.51、§5.55 |
 > | [chat-panel-input.md](./chat-panel-input.md) | 输入侧与交互抽屉：输入卡 / 草稿页 / 表单与权限抽屉 / 回车语义 / steering | §5.27、§5.31–§5.33、§5.35–§5.36、§5.42–§5.44 |
 > | [chat-panel-usage.md](./chat-panel-usage.md) | 上下文用量 Tip（圆环点击 / 增长曲线 / token 构成 / 费用 / 额度 / 双色） | §5.59 |

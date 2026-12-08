@@ -3513,7 +3513,9 @@ suite('chat panel: renderMarkdown item validation ()', () => {
       harness.host.onMessage({ type: 'copy', text: 'copied through the panel' });
 
       let got = '';
-      for (let i = 0; i < 50 && got !== 'copied through the panel'; i++) {
+      // [CUSTOM- 2026-12-07 剪贴板在真实宿主里是异步的（Windows 上 Electron 要走
+      // 原生调用），50×10ms 偶尔不够，放宽到 2s。
+      for (let i = 0; i < 200 && got !== 'copied through the panel'; i++) {
         await new Promise(resolve => setTimeout(resolve, 10));
         got = await vscode.env.clipboard.readText();
       }
@@ -4583,6 +4585,63 @@ suite('chat panel: 新会话 tab 插到源 tab 右侧', () => {
     assert.deepStrictEqual(latestPrefs().tabOrder, ['s-2', 's-1', 's-new']);
     const stored = memento.get<{ tabOrder?: string[] }>('vac.outlinePrefs.v1');
     assert.deepStrictEqual(stored?.tabOrder, ['s-2', 's-1', 's-new'], 'and it is persisted');
+  });
+
+  // [CUSTOM- 2026-12-08 会话内切换提供商：目标派生连接上新开会话，同 cwd / 额外根。
+  test('continueSessionWithProvider opens the new session on the target provider connection', async () => {
+    const calls: Array<{ agentName: string; cwd?: string; dirs?: string[] }> = [];
+    class ProviderSwitchManager extends SessionManager {
+      override async createSession(
+        agentName: string,
+        opts: { cwd?: string; additionalDirectories?: string[] } = {},
+      ): Promise<SessionInfo> {
+        calls.push({ agentName, cwd: opts.cwd, dirs: opts.additionalDirectories });
+        const sessionId = 's-new';
+        registerFakeSession(this, sessionId, agentName, { cwd: opts.cwd ?? '/tmp' });
+        return {
+          sessionId,
+          agentId: 'fake-agent-id',
+          agentName,
+          agentDisplayName: agentName,
+          cwd: opts.cwd ?? '/tmp',
+          createdAt: new Date().toISOString(),
+          initResponse: {},
+          modes: null,
+          models: null,
+          configOptions: null,
+          availableCommands: [],
+          additionalDirectories: opts.additionalDirectories,
+        } as unknown as SessionInfo;
+      }
+    }
+    let manager!: ProviderSwitchManager;
+    const settings = new StubSettingIO([{
+      id: 'deepseek', name: 'DeepSeek', apiType: 'anthropic',
+      baseUrl: 'https://example.test',
+      models: [{ modelId: 'm1', name: 'M1' }],
+    }]);
+    const harness = makeHarness('s-1', 'Claude Code', handler => {
+      manager = new ProviderSwitchManager(new AgentManager(), new ConnectionManager(handler), handler);
+      return manager;
+    }, new StubPrefs(), {}, new FakeMemento(), undefined, settings);
+
+    Object.assign(harness.sessionManager.getSession('s-1')!, {
+      cwd: '/work',
+      additionalDirectories: ['/extra'],
+    });
+    harness.host.onMessage({
+      type: 'continueSessionWithProvider',
+      sessionId: 's-1',
+      providerId: 'deepseek',
+      copyContext: false,
+    });
+    await waitFor(() => calls.length === 1, 'the target session to be created');
+
+    assert.deepStrictEqual(calls[0], {
+      agentName: 'Claude Code@deepseek',
+      cwd: '/work',
+      dirs: ['/extra'],
+    });
   });
 });
 
@@ -7281,7 +7340,7 @@ suite('chat panel: Side Chat surface isolation', () => {
       outlineOpenBySession: {}, outlineOpenDefault: false, outlineTab: 'messages',
       autoExpandBySession: {}, autoExpandDefault: false,
       autoExpandKinds: ['thought', 'tool'], autoExpandToolHeight: 360, autoExpandThoughtHeight: 240,
-      flatTools: false, findAllCards: false, composerMaxWidth: 720, inputMaxHeight: 320, sendKey: 'enter',
+      flatTools: false, findAllCards: false, composerMaxWidth: 720, inputMaxHeight: 320, userMessageMaxHeight: 360, sendKey: 'enter',
       defaultModelByAgent: {}, defaultEffortByAgent: {}, recentDirectoryLimit: 8, historyDisplayLimit: 0,
       historyWidth: 600,
       markdownStyle: 'editor',

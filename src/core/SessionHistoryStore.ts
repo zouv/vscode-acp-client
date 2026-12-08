@@ -26,6 +26,9 @@ const STATE_KEY = 'vac.sessionHistory.v1';
 // **单独一条 key**：会话历史那条记录的 shape 有 version 字段，往里加字段要连带迁移；
 // 这一份只是一张路径集合，丢了也只影响下拉列表。
 const DISMISSED_KEY = 'vac.recentCwdDismissed.v1';
+// [CUSTOM- 目录抽屉里用户收藏的目录（2026-12-07）。与「Recently used」同一层：
+// 工作区级的路径集合，丢了只影响下拉列表，不参与会话历史迁移。
+const FAVORITE_KEY = 'vac.favoriteCwds.v1';
 const MAX_PROMPT_LEN = 120;
 const DEFAULT_CAP_PER_AGENT = 50;
 const TOUCH_PERSIST_INTERVAL_MS = 5000;
@@ -43,6 +46,8 @@ export class SessionHistoryStore {
   private readonly lastPersistedTouch = new Map<string, number>();
   /** 「Recently used」里被用户删掉、暂时不该再出现的目录（全局，不分 agent）。 */
   private readonly dismissedCwds = new Set<string>();
+  /** [CUSTOM- 用户收藏的目录（全局，不分 agent；保持收藏顺序）。 */
+  private readonly favoriteCwds = new Set<string>();
   private readonly _onDidChange = new vscode.EventEmitter<void>();
   readonly onDidChange = this._onDidChange.event;
 
@@ -57,6 +62,10 @@ export class SessionHistoryStore {
     const dismissed = this.workspaceState.get<string[]>(DISMISSED_KEY);
     if (Array.isArray(dismissed)) {
       for (const cwd of dismissed) { if (typeof cwd === 'string' && cwd) { this.dismissedCwds.add(cwd); } }
+    }
+    const favorites = this.workspaceState.get<string[]>(FAVORITE_KEY);
+    if (Array.isArray(favorites)) {
+      for (const cwd of favorites) { if (typeof cwd === 'string' && cwd) { this.favoriteCwds.add(cwd); } }
     }
   }
 
@@ -80,6 +89,21 @@ export class SessionHistoryStore {
   private undismissRecentDirectory(cwd: string): void {
     if (!cwd || !this.dismissedCwds.delete(cwd)) { return; }
     void this.workspaceState.update(DISMISSED_KEY, Array.from(this.dismissedCwds));
+  }
+
+  /**
+   * [CUSTOM- 目录收藏（2026-12-07）。与「Recently used」同理：列表是派生的，
+   * 这一份只是用户显式钉住的路径集合，由 ChatPanelHost 在合并时单独成组。
+   */
+  favoriteDirectories(): string[] { return Array.from(this.favoriteCwds); }
+
+  setFavoriteDirectory(cwd: string, favorite: boolean): boolean {
+    if (!cwd) { return false; }
+    const changed = favorite ? !this.favoriteCwds.has(cwd) : this.favoriteCwds.delete(cwd);
+    if (!changed) { return false; }
+    if (favorite) { this.favoriteCwds.add(cwd); }
+    void this.workspaceState.update(FAVORITE_KEY, Array.from(this.favoriteCwds));
+    return true;
   }
 
   /** Live sessions are exempt from capacity eviction and `session/list` reconciliation. */

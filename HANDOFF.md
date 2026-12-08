@@ -6,12 +6,18 @@
 
 ## 状态快照
 
-- **最近更新**：2026-12-06
-- **整体状态**：**v1.21.5 已发布**（2026-12-06）：`/` 命令弹层搜索框（名称命中优先、自动选中首项）、选中命令在光标处插入；文件链接改用 `vscode.open`，遵循编辑器关联。**真机验收未做**（见「当前任务」）。v1.21.4 及更早的发布内容见 `CHANGELOG`。
+- **最近更新**：2026-12-08
+- **整体状态**：**v1.21.5 已发布**（2026-12-06）。工作区有未发布改动：目录抽屉收藏、会话内切换提供商（均已实现，待真机验收）；输入栏模型按钮 tooltip（此前未提交）。v1.21.4 及更早的发布内容见 `CHANGELOG`。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-12-06，斜杠搜索 / 光标插入 / openFile 修复后）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486 / 52 文件）、`npm test` ✅（真实宿主 **891 passing**，新增 3 条斜杠测试；本机 shell 带 `ELECTRON_RUN_AS_NODE=1` 时需 `env -u ELECTRON_RUN_AS_NODE npm test`）、`node scripts/check-webview-client.mjs` ✅、`sh check-docs.sh` ✅；`npm run vsix` ✅（`release/vscode-acp-client-1.21.5.vsix`，1.16 MB，sha256 `64851acb…3e62a8`）。真机（Reload 后面板恢复 / 不再自动建空会话 / 斜杠搜索与光标插入 / MPE 关联）待验收。
+- **最后验证状态**（2026-12-08，切换提供商 / 草稿路由 / 用户消息高度后）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486 / 52 文件）、`npm test` ✅（真实宿主 **897 passing**）、`node scripts/check-webview-client.mjs` ✅。`sh check-docs.sh` 与真机验收待做。
 
 ## 当前任务（In Progress）
+
+- **2026-12-08 会话内切换提供商（实现与自动验证完成，待真机验收）**：已开始的会话在模型菜单选其它兼容提供商的模型 → 二次确认（可勾选交接上下文）→ 在目标派生连接 `<agent>@<providerId>` 上新开会话，同 cwd / 额外根；源会话保留，新标签落在右侧。菜单的「Agent default」分组显示基础 agent 的完整模型列表；草稿页按所选模型分组决定连接（Agent default 模型回到基础 agent，提供商模型走派生连接），按钮前缀与路由一致。涉及 `protocol.ts`、`ChatPanelHost.handleContinueSessionWithProvider` / `contextFromEntries` / `applyModelIfOffered`、`composer.ts`。真机验收：Claude / Codex 各切一次；取消勾选不带上下文；取消不建会话；新标签在源会话右侧。
+
+- **2026-12-08 用户消息卡片最大高度设置（实现与自动验证完成，待真机验收）**：设置 → Appearance 新增 `User message max height (px)`（默认 360，0 = 不限，最高 `min(px, 50vh)`）；超长用户消息在卡片内滚动。涉及 `protocol.ts`（`UiPrefs.userMessageMaxHeight`）、`ChatPanelHost.settingsItems` / `handleSetSetting`、`composer.applyUiPrefs`、`styles.ts`。
+
+- **2026-12-07 目录抽屉收藏（实现与自动验证完成，待真机验收）**：目录地址下拉新增「Favorites」分组（`Recently used` 上方）；历史行星标切换收藏，收藏行右侧实心星移除。涉及 `SessionHistoryStore`（`vac.favoriteCwds.v1`）、`historyDirs.favoriteDirectoryList`、`protocol.ts`、`ChatPanelHost`、`html/client/{directoryMenu,icons}.ts`、`styles.ts`。真机验收：星标切换 / 收藏分组 / 移除 / 重开与 Reload 后仍在 / 工作区隔离。
 
 - **2026-12-06 `/` 命令弹层：搜索栏 + 光标处插入；`openFile` 遵循编辑器关联（已随 1.21.5 发布，待真机确认）**：
   - 状态：实现与自动验证完成（`npm test` 891 passing），已发布 1.21.5；真机验收未做。
@@ -50,12 +56,14 @@
 
 ## 下一步（Next Steps）
 
-1. `npm run dev:host` 验收 `/` 命令搜索与光标插入（有正文/选区、光标在中间、搜索过滤、Esc/回车）以及 MPE 关联下的文件链接打开；对应 `docs/03-验收清单.md` #267–#270。
-2. `npm run dev:host` 验收「Reload 后编辑区 VAC Chat 面板保留」与「连接不再自动建空会话」：开编辑区面板 → `Reload Window` → 面板应回来；恢复卡片 / New Session 草稿页正常；agent 历史里不应再新增空的 `session/new` 会话。
-3. `npm run dev:host` 验收今天的工具卡状态圆点悬停文案（Running / Completed…）；页签栏末尾 `+` 发首条消息后新页签留在末尾（分组打开时也一样）。若复现「跑到前面」，抓 `~/.vac/vac.log` 里 `[vac] draft adopt` 那一行。
-4. `npm run dev:host` 验收 v1.21.2：右键文件路径链接出现 **Copy path**（带行号复制 `path:line[-endLine]`）；点击正文链接不再让卡片跳动；置顶悬浮卡里的链接 / 文件 chip 不再触发跳转；历史抽屉只有一个目录候选时筛选 chip 仍可见、可打开 **All folders**。
-5. 按「当前任务」里 v1.21.1 / 会话页签分组 / 上下文圆环三条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
-6. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
+1. `npm run dev:host` 验收会话内切换提供商：Claude / Codex 各切一次；确认框取消不建会话；取消勾选后新会话不带上下文；新标签落在源会话右侧；源会话仍可继续。
+2. `npm run dev:host` 验收目录抽屉收藏：历史行星标 → 实心 + 收藏分组出现；再点取消；收藏行右侧移除；关掉抽屉再开、`Reload Window` 后收藏仍在；切换工作区后收藏按工作区隔离。
+3. `npm run dev:host` 验收 `/` 命令搜索与光标插入（有正文/选区、光标在中间、搜索过滤、Esc/回车）以及 MPE 关联下的文件链接打开；对应 `docs/03-验收清单.md` #267–#270。
+4. `npm run dev:host` 验收「Reload 后编辑区 VAC Chat 面板保留」与「连接不再自动建空会话」：开编辑区面板 → `Reload Window` → 面板应回来；恢复卡片 / New Session 草稿页正常；agent 历史里不应再新增空的 `session/new` 会话。
+5. `npm run dev:host` 验收今天的工具卡状态圆点悬停文案（Running / Completed…）；页签栏末尾 `+` 发首条消息后新页签留在末尾（分组打开时也一样）。若复现「跑到前面」，抓 `~/.vac/vac.log` 里 `[vac] draft adopt` 那一行。
+6. `npm run dev:host` 验收 v1.21.2：右键文件路径链接出现 **Copy path**（带行号复制 `path:line[-endLine]`）；点击正文链接不再让卡片跳动；置顶悬浮卡里的链接 / 文件 chip 不再触发跳转；历史抽屉只有一个目录候选时筛选 chip 仍可见、可打开 **All folders**。
+7. 按「当前任务」里 v1.21.1 / 会话页签分组 / 上下文圆环三条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
+8. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
 
 ## 如何运行 / 测试（Quick Verify）
 
