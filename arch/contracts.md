@@ -18,7 +18,7 @@
 | 会话内切换提供商 | `continueSessionWithProvider`（`ui/chat/protocol.ts`）；宿主 `ChatPanelHost.handleContinueSessionWithProvider` | `verifySession` + `providerChoicesFor(...).compatible` 校验 | 在目标派生连接 `<agent>@<providerId>` 上**新开会话**（同 cwd / 额外根）；`copyContext` 时把源会话最近 12 条 user/assistant 正文作为首条提示；源会话保留，新标签落在源会话右侧；`awaitModelApply` 之后才应用显式模型 |
 | 「Recently used」的删除 | `workspaceState`（`SessionHistoryStore`） | —— | key `vac.recentCwdDismissed.v1`（路径数组）；同一目录新建会话即自动移除 |
 | 目录收藏 | `workspaceState`（`SessionHistoryStore`） | —— | key `vac.favoriteCwds.v1`（路径数组，保留收藏顺序）；`setDirectoryFavorite` 非会话作用域；随 `directoryChoices.favorites` 下发，客户端渲染在「Recently used」上面，按 `directoryKey` 去重 |
-| 用户消息卡片最大高度 | `UiPrefs.userMessageMaxHeight` → `composer.applyUiPrefs` → `--vac-user-msg-max-h` | 宿主夹紧 0–1200（0 = 不限） | 默认 360px，同时 `min(px, 50vh)`；设置面板 Appearance 可改，超长正文在卡片内滚动 |
+| 用户消息卡片最大高度 | `UiPrefs.userMessageMaxHeight` → `composer.applyUiPrefs` → `--vac-user-msg-max-h` | 宿主夹紧 0–1200（0 = 不限） | 默认 360px，同时 `min(px, 50vh)`；设置面板 Appearance 可改，超长正文在卡片内滚动；滚轮与工具卡同走点击聚焦门控（再点取消） |
 | 会话恢复快照 | `globalState`（`ChatPanelHost.saveOpenSessions`） | —— | key `vac.openSessions.v1`；每条 `RecoverableSession` 可带 `app`（写入时的 IDE 标签），与当前环境相同的会在下发前剥掉，只用于标注 |
 | 模型切换诊断 | `SessionManager.noteModelChange` | —— | `model <旧> -> <新> (<source>)`，source = `session-response` / `set-response` / `notification`；只在值真的变化时写 |
 | 用量索引 | `globalStorageUri` 下 `usage-index.json` | —— | 原子写（临时文件 + rename），损坏则重建 |

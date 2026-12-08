@@ -1747,6 +1747,35 @@ function driver() {
     }
     appendMiddleDiff('middleDirectDiff', false);
     appendMiddleDiff('middleNestedDiff', true);
+    // [CUSTOM- 2026-12-08] 用户消息卡片自己的滚动条（设置里的 User message max height）：
+    // 与工具卡同一套焦点门控，滚轮不能因为指针路过卡片就把记录区滚动打断。
+    // 只在 wheel 档摆出来，别扰动中键探针的落点。
+    if (location.search.indexOf('wheel=') >= 0) {
+      var userCard = document.createElement('div');
+      userCard.className = 'entry entry-user';
+      userCard.setAttribute('data-kind', 'user');
+      var userFold = document.createElement('details');
+      userFold.id = 'middleUser';
+      userFold.className = 'user-fold';
+      userFold.open = true;
+      var userSummary = document.createElement('summary');
+      userSummary.className = 'bubble';
+      var userBody = document.createElement('span');
+      userBody.className = 'bubble-body';
+      userBody.textContent = 'Long user message first line';
+      userSummary.appendChild(userBody);
+      userFold.appendChild(userSummary);
+      var userRest = document.createElement('span');
+      userRest.className = 'fold-body';
+      var userLines = [];
+      for (var ul = 0; ul < 80; ul++) { userLines.push('Long user message line ' + ul); }
+      userRest.textContent = userLines.join(String.fromCharCode(10));
+      userFold.appendChild(userRest);
+      userCard.appendChild(userFold);
+      // [CUSTOM- 放到最前面：探针会把目标滚到视口顶部往下 80px，卡片得还有下方内容可滚
+      // （放在末尾时会贴着 #messages 的 max，wheel-down 无处可去）。
+      messages.insertBefore(userCard, messages.firstChild);
+    }
     // boot 会在随后的 DOMContentLoaded 初始化 scroll；这里再 init 会把首次左键误判成取消聚焦。
     var middleTarget = location.hash.indexOf('plain') >= 0 ? middlePlain
       : (location.hash.indexOf('horizontal') >= 0 ? middleWide : middleCard);
@@ -3080,6 +3109,10 @@ async function runNativeScrollProbe(browser, htmlPath, inputKind) {
         { mode: 'focused-hbar', selector: '#middleInner', kind: 'inner', focus: true, point: 'hbar', dx: 0, dy: 120 },
         { mode: 'native-x', selector: '#middleWide', kind: 'native-x', dx: 100, dy: 0 },
         { mode: 'native-shift', selector: '#middleWide', kind: 'native-x', dx: 0, dy: 100, modifiers: 8 },
+        // [CUSTOM- 2026-12-08] 用户消息卡片内的滚轮也走焦点门控：未聚焦滚面板，
+        // 点进气泡后才只滚卡片（面板不动、Tail 保持）。
+        { mode: 'user-unfocused', selector: '#middleUser', kind: 'panel', dx: 0, dy: 120 },
+        { mode: 'user-focused', selector: '#middleUser', kind: 'user', focus: true, dx: 0, dy: 120 },
         { mode: 'mixed', selector: '#middleInner', kind: 'mixed', dx: 100, dy: 60 },
       ];
       for (const scenario of scenarios) {
@@ -3138,6 +3171,7 @@ async function runNativeScrollProbe(browser, htmlPath, inputKind) {
           var hit = document.elementFromPoint(${point.x}, ${point.y});
           return {
             outer: Math.round(panel.scrollTop), inner: Math.round(inner.scrollTop),
+            user: Math.round((document.getElementById('middleUser') || { scrollTop: 0 }).scrollTop),
             nestedTop: Math.round(nested.scrollTop), nestedLeft: Math.round(nested.scrollLeft),
             wideLeft: Math.round(wide.scrollLeft), active: !!document.querySelector('#messages .scroll-active'),
             tail: window.__vac.scroll.isTail(), hitTarget: !!(hit && target.contains(hit)),
@@ -3152,6 +3186,7 @@ async function runNativeScrollProbe(browser, htmlPath, inputKind) {
         const pageErrors = exceptions.slice(errorStart);
         const outerDelta = after.outer - before.outer;
         const innerDelta = after.inner - before.inner;
+        const userDelta = after.user - before.user;
         const nestedLeftDelta = after.nestedLeft - before.nestedLeft;
         const wideLeftDelta = after.wideLeft - before.wideLeft;
         const last = after.events[after.events.length - 1];
@@ -3162,11 +3197,13 @@ async function runNativeScrollProbe(browser, htmlPath, inputKind) {
           && (scenario.point === 'hbar' ? before.band > 0 : before.hitTarget);
         let passed = base;
         if (scenario.kind === 'panel') {
-          passed = passed && outerDelta > 20 && innerDelta === 0 && after.nestedTop === before.nestedTop && !after.tail;
+          passed = passed && outerDelta > 20 && innerDelta === 0 && userDelta === 0 && after.nestedTop === before.nestedTop && !after.tail;
         } else if (scenario.kind === 'inner') {
           passed = passed && innerDelta > 20 && Math.abs(outerDelta) <= 1 && after.tail;
         } else if (scenario.kind === 'native-x') {
           passed = passed && wideLeftDelta > 20 && Math.abs(outerDelta) <= 1 && after.tail;
+        } else if (scenario.kind === 'user') {
+          passed = passed && userDelta > 20 && Math.abs(outerDelta) <= 1 && after.tail;
         } else if (scenario.kind === 'mixed') {
           passed = passed && outerDelta > 20 && nestedLeftDelta > 20 && innerDelta === 0 && !after.tail;
         }

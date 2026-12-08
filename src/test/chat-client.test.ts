@@ -4939,6 +4939,9 @@ suite('chat client logic: draft composer options (stub DOM)', () => {
     const btn = h.pickers.querySelector('.picker-btn')!;
     assert.strictEqual(btn.textContent, '(GS) [sonnet] deepseek-v4.1-flash',
       'a derived draft shows its provider prefix');
+    // [CUSTOM- 2026-12-08] 按钮上的名称会被 max-width 截断，Tip 必须给出完整名称。
+    assert.ok(String(btn.title).includes('[sonnet] deepseek-v4.1-flash'),
+      'the tooltip carries the full model name');
     dispatchClick(btn, h.docListeners);
     const item = h.pickers.querySelectorAll('.picker-item')
       .find(node => node.textContent.includes('[sonnet] deepseek-v4.1-flash'))!;
@@ -8335,6 +8338,42 @@ suite('scroll: 内层滚动卡片的焦点门控与自动追尾 ()', () => {
     // [CUSTOM- 2026-10-29] 门控滚面板走的是 writeTop（程序写入口），但用户确实在滚，
     // 必须显式取消 Tail —— 否则按钮还亮着，与"一滚就关"不一致。
     assert.strictEqual(NS.scroll.isTail(), false, '用户滚轮滚了面板 ⇒ Tail 关闭');
+  });
+
+  // [CUSTOM- 2026-12-08 用户消息卡片的最大高度让气泡自己成为滚动容器；它和工具卡走同一套
+  // 焦点门控：未聚焦时滚轮滚面板，点进气泡后才滚它，再点一次交还。
+  test('用户消息卡片的滚轮也走焦点门控：先滚面板，点进气泡后才滚卡片', () => {
+    const { NS, messages, docListeners } = mountPanel();
+    NS.scroll.setTail(true, false);
+    const card = box('div', 'entry entry-user');
+    card.setAttribute('data-kind', 'user');
+    const bubble = clamped(box('details', 'user-fold', 600, 120));
+    bubble.style.overflowY = 'auto';
+    // [CUSTOM- 正文是 inline 元素（clientWidth/clientHeight = 0）：点它不能被
+    // pressLabel 误判成"点了内层滚动条"，否则永远拿不到焦点。
+    const body = box('span', 'fold-body');
+    body.rectLeft = 0;
+    body.rectWidth = 200;
+    bubble.appendChild(body);
+    card.appendChild(bubble);
+    messages.appendChild(card);
+
+    const unfocused = wheel(docListeners, bubble, 100);
+    assert.strictEqual(unfocused.defaultPrevented, true, '门控照常拦下，滚动量交给面板');
+    assert.strictEqual(messages.scrollTop, 100, '未聚焦时滚面板');
+    assert.strictEqual(bubble.scrollTop, 0, '未聚焦的卡片不许抢滚轮');
+
+    fireDoc(docListeners, 'pointerdown', { button: 0, target: body, clientX: 50, clientY: 10 });
+    assert.ok(String(bubble.className).split(' ').includes('scroll-active'), '点进气泡拿到聚焦环');
+    const focused = wheel(docListeners, bubble, 100);
+    assert.strictEqual(focused.defaultPrevented, true);
+    assert.strictEqual(bubble.scrollTop, 100, '聚焦后滚卡片内部');
+    assert.strictEqual(messages.scrollTop, 100, '面板原地不动');
+    assert.strictEqual(NS.scroll.isTail(), false, '先前滚面板已经关掉 Tail，卡片内滚动不再改它');
+
+    fireDoc(docListeners, 'pointerdown', { button: 0, target: body, clientX: 50, clientY: 10 });
+    fireDoc(docListeners, 'pointerup', { button: 0, target: body, clientX: 50, clientY: 10 });
+    assert.ok(!String(bubble.className).split(' ').includes('scroll-active'), '再次点击交还焦点');
   });
 
   // [CUSTOM- 2026-10-29 用户报：卡片内没有滚动条时，滚轮被卡片截获，面板滚不动。

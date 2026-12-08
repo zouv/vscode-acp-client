@@ -7,15 +7,15 @@
 ## 状态快照
 
 - **最近更新**：2026-12-08
-- **整体状态**：**v1.21.5 已发布**（2026-12-06）。工作区有未发布改动：目录抽屉收藏、会话内切换提供商（均已实现，待真机验收）；输入栏模型按钮 tooltip（此前未提交）。v1.21.4 及更早的发布内容见 `CHANGELOG`。
+- **整体状态**：**v1.22.0 已发布**（2026-12-08）。本版含目录抽屉收藏、会话内切换提供商、用户消息卡片最大高度与滚轮聚焦、模型选择器限宽与完整名称 Tip；自动验证已完成，真机验收待做。v1.21.5 及更早见 `CHANGELOG`。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-12-08，切换提供商 / 草稿路由 / 用户消息高度后）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486 / 52 文件）、`npm test` ✅（真实宿主 **897 passing**）、`node scripts/check-webview-client.mjs` ✅。`sh check-docs.sh` 与真机验收待做。
+- **最后验证状态**（2026-12-08，用户消息高度 / 模型选择器后）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（486 / 52 文件）、`npm test` ✅（真实宿主 **898 passing**）、`node scripts/check-webview-client.mjs` ✅、`preview-records --wheel-scroll-probe` ✅（含 `user-unfocused` / `user-focused`）。`sh check-docs.sh` ✅；真机验收待做。
 
 ## 当前任务（In Progress）
 
 - **2026-12-08 会话内切换提供商（实现与自动验证完成，待真机验收）**：已开始的会话在模型菜单选其它兼容提供商的模型 → 二次确认（可勾选交接上下文）→ 在目标派生连接 `<agent>@<providerId>` 上新开会话，同 cwd / 额外根；源会话保留，新标签落在右侧。菜单的「Agent default」分组显示基础 agent 的完整模型列表；草稿页按所选模型分组决定连接（Agent default 模型回到基础 agent，提供商模型走派生连接），按钮前缀与路由一致。涉及 `protocol.ts`、`ChatPanelHost.handleContinueSessionWithProvider` / `contextFromEntries` / `applyModelIfOffered`、`composer.ts`。真机验收：Claude / Codex 各切一次；取消勾选不带上下文；取消不建会话；新标签在源会话右侧。
 
-- **2026-12-08 用户消息卡片最大高度设置（实现与自动验证完成，待真机验收）**：设置 → Appearance 新增 `User message max height (px)`（默认 360，0 = 不限，最高 `min(px, 50vh)`）；超长用户消息在卡片内滚动。涉及 `protocol.ts`（`UiPrefs.userMessageMaxHeight`）、`ChatPanelHost.settingsItems` / `handleSetSetting`、`composer.applyUiPrefs`、`styles.ts`。
+- **2026-12-08 用户消息高度 / 模型选择器（实现与自动验证完成，待真机验收）**：① 用户消息 max height（默认 360，0 = 不限，上限 `min(px, 50vh)`）；`details.user-fold` / `.bubble` 加入滚轮焦点白名单，与工具卡一致（未聚焦滚记录区、点进只滚卡片、再点交还），并修 `pressLabel` 把 inline 正文点击误判成滚动条；`--wheel-scroll-probe` 的 `user-unfocused` / `user-focused` 已验。② 模型按钮 `max-width:160px`，`btn.title` 始终带完整模型名。真机：指针路过气泡滚记录区、点进后滚卡片；长模型名省略号 + 悬停完整名称。
 
 - **2026-12-07 目录抽屉收藏（实现与自动验证完成，待真机验收）**：目录地址下拉新增「Favorites」分组（`Recently used` 上方）；历史行星标切换收藏，收藏行右侧实心星移除。涉及 `SessionHistoryStore`（`vac.favoriteCwds.v1`）、`historyDirs.favoriteDirectoryList`、`protocol.ts`、`ChatPanelHost`、`html/client/{directoryMenu,icons}.ts`、`styles.ts`。真机验收：星标切换 / 收藏分组 / 移除 / 重开与 Reload 后仍在 / 工作区隔离。
 

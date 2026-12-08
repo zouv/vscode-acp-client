@@ -47,7 +47,10 @@ export const scrollClient = `
   var ACTIVE_CLASS = 'scroll-active';
   // 卡片里可能带纵向滚动条的已知容器：点标题栏（落点不在任何滚动区里）时按它找焦点面。
   // 新增这类容器要加进来；点内容本身仍经祖先链找到，不受这张表限制。
-  var INNER_SCROLL_SELECTOR = '.thought-body, .tool-body, .tool-seg-out, .diff-body, .elic-preview, .mermaid-chart';
+  // [CUSTOM- 2026-12-08] 用户消息卡片（可配置最大高度）也走同一套焦点门控：未聚焦时滚轮
+  // 滚面板、点进气泡才滚它，避免记录区滚动被指针路过气泡打断。单行气泡是 .bubble，
+  // 多行折叠体是 details.user-fold。
+  var INNER_SCROLL_SELECTOR = '.thought-body, .tool-body, .tool-seg-out, .diff-body, .elic-preview, .mermaid-chart, .user-fold, .bubble';
   var activeScroller = null;
   var activeCard = null;
   var middleGuard = null;
@@ -728,13 +731,17 @@ export const scrollClient = `
     if (target.closest('.outline-sidebar')) { return 'outline'; }
     if (target.closest('#composer')) { return 'composer'; }
     if (container.contains(target)) {
+      // [CUSTOM- 2026-12-08] 只有**盒子**才可能有原生滚动条；inline 元素（如用户消息的
+      // .fold-body）clientWidth/clientHeight 为 0，拿它们去比 clientX/clientY 会把
+      // 正文上的普通点击误判成「点了内层滚动条」，于是点进卡片聚焦不了。
+      var hasBox = target.clientWidth > 0 && target.clientHeight > 0;
       // Chromium 点原生滚动条时以所属元素为 target；坐标落在 client 框之外就是滚动条带。
-      var byOffset = (typeof event.offsetX === 'number' && target.clientWidth
+      var byOffset = hasBox && ((typeof event.offsetX === 'number' && target.clientWidth
           && event.offsetX > target.clientWidth)
         || (typeof event.offsetY === 'number' && target.clientHeight
-          && event.offsetY > target.clientHeight);
+          && event.offsetY > target.clientHeight));
       var byClient = false;
-      if (!byOffset && typeof event.clientX === 'number' && typeof event.clientY === 'number'
+      if (!byOffset && hasBox && typeof event.clientX === 'number' && typeof event.clientY === 'number'
           && target.getBoundingClientRect) {
         var rect = target.getBoundingClientRect();
         byClient = rect.width > 0 && (event.clientX > rect.left + target.clientWidth
