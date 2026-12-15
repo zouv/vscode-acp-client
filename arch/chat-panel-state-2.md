@@ -36,6 +36,8 @@
 
 **会话切换恢复要跨 markdown 回填落定（2026-12-15）**：`hydrate` 完成时 markdown 尚未回填，DOM 高度偏小；`restore()` / `toBottom()` 按压缩高度写入会被浏览器夹断，随后 `markdownRendered` 把内容撑高（长会话实测 `sh 42959→45155`），`afterMarkdownSlice` 的 `reassert()` 原本在 `restoreTarget === null` 时是空操作 ⇒ 贴底会话停在旧底部（本轮用户消息处），且重复 `focus` 的 `remember()` 把夹断值写回 `offsets`。现在 `toBottom()` 置 `pendingBottom`，`reassert()` 跨 markdown 分片重新贴底（写 `scrollHeight`），`onRecordResize` / `reflow` / `contentvisibilityautostatechange` 也认这个意图；真实用户滚动或 `jumpTo*` 清除它；`remember()` 在待恢复期间保存目标而不是当前夹断值；`boot.applyFocus` 在同会话且 `scroll.isSettling()` 时跳过 `remember()`。`scroll.focusMessages()` 同时供 `Alt+I` 把焦点切到带 `tabindex="-1"` 的 `#messages`。
 
+**滚轮滚动必须清掉待落定意图（2026-12-15 修复）**：滚轮门控分支用 `writeTop(before + delta.y)` 移动面板，它写完后派发的 scroll 事件被 `lastProgrammaticTop` 判成 `fromProgram` ⇒ `onScroll(fromUser=false)` 不会执行 `pendingBottom` / `restoreTarget` 的清除；`afterMarkdownSlice → reassert()` 随后把视口重新写回 `scrollHeight`，表现为流式会话里「滚轮向上滚一点、界面闪一下、又定回底部」。现在门控在面板**真实位移 > 0.5px** 时调用 `notePanelUserScroll()`：记 `userScrollAt`、`cancelTail('scroll')`，并清掉 `pendingBottom` / `restoreAnchor`（以及偏离 `expectedTop` > 2px 时的 `restoreTarget`）；夹紧没位移的滚轮仍不消费意图。回归测试见 `src/test/chat-client.test.ts` 的 `scroll: 内层滚动卡片的焦点门控与自动追尾` 套件。
+
 ### 5.54 Tail（消息面板自动追尾）与会话级开关的「落定」（2026-10-28）
 
 **为什么要它**：用户要一个"一直跟到最后一条"的显式开关；并且明确要求 **Tail / Times / 自动展开 /

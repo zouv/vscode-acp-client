@@ -8310,7 +8310,7 @@ suite('scroll: 内层滚动卡片的焦点门控与自动追尾 ()', () => {
     win: Record<string, any>;
   }
 
-  function mountPanel(opts: { live?: boolean } = {}): Panel {
+  function mountPanel(opts: { live?: boolean; ui?: Record<string, unknown> } = {}): Panel {
     const NS: Record<string, any> = {};
     const docListeners: Record<string, Array<(event: any) => void>> = {};
     const observers: Array<(records: any[]) => void> = [];
@@ -8354,7 +8354,7 @@ suite('scroll: 内层滚动卡片的焦点门控与自动追尾 ()', () => {
     };
     new Function('window', 'document', scrollClient)(win, doc);
     NS.dom = { schedule: (fn: () => void) => { fn(); } };
-    NS.boot = { recallUi: () => ({}), persistUi: () => {} };
+    NS.boot = { recallUi: () => opts.ui || {}, persistUi: () => {} };
     NS.scroll.init(messages, { hidden: true, addEventListener: () => {} });
     return { NS, messages, card, inner, docListeners, observers, win };
   }
@@ -8388,6 +8388,37 @@ suite('scroll: 内层滚动卡片的焦点门控与自动追尾 ()', () => {
     // [CUSTOM- 2026-10-29] 门控滚面板走的是 writeTop（程序写入口），但用户确实在滚，
     // 必须显式取消 Tail —— 否则按钮还亮着，与"一滚就关"不一致。
     assert.strictEqual(NS.scroll.isTail(), false, '用户滚轮滚了面板 ⇒ Tail 关闭');
+  });
+
+  test('贴底恢复后用户滚轮上滚，markdown 回填的 reassert 不得把视口拽回底部', () => {
+    const { NS, messages, inner, docListeners } = mountPanel();
+    clamped(messages);
+    messages.scrollHeight = 2000;
+    messages.clientHeight = 400;
+    NS.scroll.restore('s1');
+    assert.strictEqual(NS.scroll.isSettling(), true);
+    assert.strictEqual(messages.scrollTop, 1600);
+    wheel(docListeners, inner, -100);
+    assert.strictEqual(messages.scrollTop, 1500, '滚轮把面板向上滚了一格');
+    assert.strictEqual(NS.scroll.isSettling(), false, '用户滚动后不再有待落定的贴底意图');
+    NS.scroll.reassert();
+    assert.strictEqual(messages.scrollTop, 1500, 'markdown 回填不许把人拽回底部');
+  });
+
+  test('恢复中间阅读位置后用户滚轮滚动，reassert 不得拉回恢复点', () => {
+    const { NS, messages, inner, docListeners } = mountPanel({
+      ui: { scroll: { s1: { top: 300, pinned: false } } },
+    });
+    clamped(messages);
+    messages.scrollHeight = 2000;
+    messages.clientHeight = 400;
+    NS.scroll.restore('s1');
+    assert.strictEqual(messages.scrollTop, 300);
+    wheel(docListeners, inner, -100);
+    assert.strictEqual(messages.scrollTop, 200);
+    messages.scrollHeight = 2500;
+    NS.scroll.reassert();
+    assert.strictEqual(messages.scrollTop, 200, '用户接管后 markdown 回填不再拉回恢复点');
   });
 
   // [CUSTOM- 2026-12-08 用户消息卡片的最大高度让气泡自己成为滚动容器；它和工具卡走同一套

@@ -535,8 +535,7 @@ export const scrollClient = `
         // not a reading change, so it must neither cancel Tail nor open the 800ms
         // "user scrolled" window.
         if (Math.abs(container.scrollTop - before) > 0.5) {
-          userScrollAt = Date.now();
-          cancelTail('scroll');
+          notePanelUserScroll();
         }
       }
       if (card !== lastGateCard) {
@@ -683,11 +682,27 @@ export const scrollClient = `
     }
   }
 
+  /** 滚轮移动了面板本身：记用户意图，并放弃待落定的贴底 / 恢复位置（writeTop 的 scroll 事件会被判成程序写，不能靠 onScroll 清）。 */
+  function notePanelUserScroll() {
+    userScrollAt = Date.now();
+    cancelTail('scroll');
+    if (!container) { return; }
+    if (pendingBottom) {
+      pendingBottom = false;
+      restoreAnchor = null;
+    }
+    if (restoreTarget !== null && Math.abs(container.scrollTop - expectedTop) > 2) {
+      restoreTarget = null;
+      restoreAnchor = null;
+    }
+  }
+
   function onScroll(fromUser) {
     // Drop pending restoration synchronously: tests (and real gestures) call
     // reassert() immediately after a user scroll and must not be pulled back.
     if (fromUser && restoreTarget !== null && container && Math.abs(container.scrollTop - expectedTop) > 2) {
       restoreTarget = null;
+      restoreAnchor = null;
     }
     if (fromUser && pendingBottom && container) {
       pendingBottom = false;

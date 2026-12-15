@@ -7,9 +7,9 @@
 ## 状态快照
 
 - **最近更新**：2026-12-15
-- **整体状态**：**v1.22.1 已发布**（2026-12-15）。本版含 Claude 子代理模型选择器、`Alt+I` 焦点循环、切长会话滚动错位修复；自动验证已完成，真机验收待做。v1.22.0 及更早见 `CHANGELOG`。
+- **整体状态**：**v1.22.2 已发布**（2026-12-15）。本版修复流式会话滚轮滚动被 markdown 回填拽回底部；v1.22.1 及更早见 `CHANGELOG`。自动验证已完成，真机验收待做。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-12-15）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（492 / 52 文件）、`npm test` ✅（真实宿主 **902 passing**）、`node scripts/check-webview-client.mjs` ✅、`sh check-docs.sh` ✅；真机验收待做。
+- **最后验证状态**（2026-12-15）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（492 / 52 文件）、`npm test` ✅（真实宿主 **904 passing**）、`sh check-docs.sh` ✅；真机验收待做。
 
 ## 当前任务（In Progress）
 
@@ -17,7 +17,8 @@
   - ① 切到长会话时 markdown 回填撑高导致滚动停在旧底部（本轮用户消息）：`scroll.ts` 新增 `pendingBottom` 跨 `afterMarkdownSlice` 重贴底/重对齐，`remember` 不记夹断值，`boot.applyFocus` 同会话 settle 中不 `remember`。
   - ② `Alt+I`：`shortcuts.ts` 在输入框与带 `tabindex=-1` 的 `#messages` 间循环；`scroll.focusMessages()`。
   - ③ Claude 子代理模型：`composer.ts` 的 Sub Agent 选择器（当前连接模型规则、`Same as main`）、`protocol.ts` / `ChatPanelHost.ts` / `SessionManager.ts` / `AgentProfile.ts`（`CLAUDE_CODE_SUBAGENT_MODEL`）；草稿随 `createDraftAndSend`，已有会话用带新 `_meta` 的 `session/resume` 应用并恢复原配置，运行中延后到轮次结束。Codex 暂不显示。
-  - 真机验收：切到一个最后回复很长的会话确认不回到本轮用户消息；`Alt+I` 输入框↔消息面板；Claude 会话切子代理模型后派发子代理并核对生效、草稿首条消息生效、运行中切换轮次结束后生效。
+  - ④ 流式会话滚轮被 `reassert()` 拽回底部（已随 1.22.2 发布，待真机验收）：`scroll.ts` 的滚轮门控分支改为调用 `notePanelUserScroll()`（写 `userScrollAt`、`cancelTail('scroll')`、清 `pendingBottom` / `restoreAnchor` / 偏离 `expectedTop` 的 `restoreTarget`），因为 `writeTop` 的 scroll 事件被判成 `fromProgram`，`onScroll(fromUser)` 不会清待落定意图。回归测试：`src/test/chat-client.test.ts` 的 `scroll: 内层滚动卡片的焦点门控与自动追尾` 套件新增 2 条。
+  - 真机验收：切到一个最后回复很长的会话确认不回到本轮用户消息；流式输出中在消息面板用滚轮上下滚，确认不再闪回底部；`Alt+I` 输入框↔消息面板；Claude 会话切子代理模型后派发子代理并核对生效、草稿首条消息生效、运行中切换轮次结束后生效。
 
 - **2026-12-08 会话内切换提供商（实现与自动验证完成，待真机验收）**：已开始的会话在模型菜单选其它兼容提供商的模型 → 二次确认（可勾选交接上下文）→ 在目标派生连接 `<agent>@<providerId>` 上新开会话，同 cwd / 额外根；源会话保留，新标签落在右侧。菜单的「Agent default」分组显示基础 agent 的完整模型列表；草稿页按所选模型分组决定连接（Agent default 模型回到基础 agent，提供商模型走派生连接），按钮前缀与路由一致。涉及 `protocol.ts`、`ChatPanelHost.handleContinueSessionWithProvider` / `contextFromEntries` / `applyModelIfOffered`、`composer.ts`。真机验收：Claude / Codex 各切一次；取消勾选不带上下文；取消不建会话；新标签在源会话右侧。
 
@@ -39,7 +40,7 @@
 
 ## 下一步（Next Steps）
 
-1. `npm run dev:host` 验收 2026-12-15 三项：长会话切换滚动位置、`Alt+I` 焦点循环、Claude 子代理模型（草稿 / 已有会话 / 运行中切换）。
+1. `npm run dev:host` 验收 2026-12-15 四项：长会话切换滚动位置、流式会话滚轮上滚不被 `reassert` 拽回底部、`Alt+I` 焦点循环、Claude 子代理模型（草稿 / 已有会话 / 运行中切换）。
 2. `npm run dev:host` 验收会话内切换提供商：Claude / Codex 各切一次；确认框取消不建会话；取消勾选后新会话不带上下文；新标签落在源会话右侧；源会话仍可继续。
 2. `npm run dev:host` 验收目录抽屉收藏：历史行星标 → 实心 + 收藏分组出现；再点取消；收藏行右侧移除；关掉抽屉再开、`Reload Window` 后收藏仍在；切换工作区后收藏按工作区隔离。
 3. `npm run dev:host` 验收 `/` 命令搜索与光标插入（有正文/选区、光标在中间、搜索过滤、Esc/回车）以及 MPE 关联下的文件链接打开；对应 `docs/03-验收清单.md` #267–#270。
