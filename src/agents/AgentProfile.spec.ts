@@ -66,6 +66,21 @@ describe('agent profiles', () => {
     expect(meta.claudeCode.options.settings.apiKeyHelper).toBe('');
   });
 
+  it('injects the sub-agent model through the Claude session env and merges routing env', () => {
+    const only = profileFor('claude').sessionMeta({ customModelIds: [], subagentModel: 'custom-model' }) as Record<string, any>;
+    expect(only.claudeCode.options.env).toEqual({ CLAUDE_CODE_SUBAGENT_MODEL: 'custom-model' });
+    expect(only.claudeCode.options.settings.env).toEqual({ CLAUDE_CODE_SUBAGENT_MODEL: 'custom-model' });
+
+    const env = { ANTHROPIC_BASE_URL: 'https://acme.example' };
+    const merged = profileFor('claude').sessionMeta({ customModelIds: ['m'], routingEnv: env, subagentModel: 'x' }) as Record<string, any>;
+    expect(merged.claudeCode.options.env).toEqual({ ...env, CLAUDE_CODE_SUBAGENT_MODEL: 'x' });
+    expect(merged.claudeCode.options.settings.env).toEqual({ ...env, CLAUDE_CODE_SUBAGENT_MODEL: 'x' });
+    expect(merged.claudeCode.options.settings.apiKeyHelper).toBe('');
+    expect(profileFor('codex').sessionMeta({ customModelIds: [], subagentModel: 'x' })).toBeUndefined();
+    expect(profileFor('claude')).toMatchObject({ subagentModel: true });
+    expect(profileFor('codex')).toMatchObject({ subagentModel: false });
+  });
+
   it('Codex ignores the routing env (it is bonded to the process at startup)', () => {
     const meta = profileFor('codex').sessionMeta({ customModelIds: [], routingEnv: { A: 'b' } });
     expect(meta).toBeUndefined();

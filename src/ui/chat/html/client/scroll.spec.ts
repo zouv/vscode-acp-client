@@ -228,3 +228,84 @@ describe('chat scroll: Tail re-pins on asynchronous growth', () => {
     expect(container.scrollTop).toBe(3500);
   });
 });
+
+describe('chat scroll: session-switch restore settles after markdown growth', () => {
+  // The stub container does not clamp scrollTop like a real scrollport, so these
+  // tests install one: writes beyond max are clamped until markdown grows the height.
+  function withClamping(container: any): void {
+    let raw = container.scrollTop;
+    let height = container.scrollHeight;
+    const max = (): number => Math.max(0, height - container.clientHeight);
+    Object.defineProperty(container, 'scrollHeight', {
+      get: () => height,
+      set: (value: number) => { height = value; },
+      configurable: true,
+    });
+    Object.defineProperty(container, 'scrollTop', {
+      get: () => Math.max(0, Math.min(raw, max())),
+      set: (value: number) => { raw = Math.max(0, Math.min(Number(value) || 0, max())); },
+      configurable: true,
+    });
+  }
+
+  it('keeps a pinned restore at the bottom when markdown grows the content later', () => {
+    const { scroll, container } = createClient({
+      scroll: { s1: { top: 1000, pinned: true } },
+    });
+    withClamping(container);
+    container.scrollHeight = 1500; // pre-markdown: max = 1000
+    scroll.restore('s1');
+    expect(container.scrollTop).toBe(1000);
+    expect(scroll.isSettling()).toBe(true);
+
+    container.scrollHeight = 3000; // markdown arrives: max = 2500
+    scroll.reassert();
+
+    expect(container.scrollTop).toBe(2500);
+    expect(scroll.isPinned()).toBe(true);
+  });
+
+  it('restores a saved mid-transcript offset that was clamped before markdown grew', () => {
+    const { scroll, container } = createClient({
+      scroll: { s1: { top: 1500, pinned: false } },
+    });
+    withClamping(container);
+    container.scrollHeight = 1500; // pre-markdown: max = 1000, writeTop(1500) clamps
+    scroll.restore('s1');
+    expect(container.scrollTop).toBe(1000);
+
+    container.scrollHeight = 3000;
+    scroll.reassert();
+
+    expect(container.scrollTop).toBe(1500);
+  });
+
+  it('drops the pending bottom when the user explicitly jumps away', () => {
+    const { scroll, container } = createClient({
+      scroll: { s1: { top: 1000, pinned: true } },
+    });
+    scroll.restore('s1');
+    expect(scroll.isSettling()).toBe(true);
+
+    scroll.jumpToTop();
+    container.scrollHeight = 4000;
+    scroll.reassert();
+
+    expect(scroll.isSettling()).toBe(false);
+    expect(container.scrollTop).toBe(0);
+  });
+
+  it('can move keyboard focus to the message panel', () => {
+    const { scroll, container } = createClient();
+    const attrs: Record<string, string> = {};
+    const focused: unknown[] = [];
+    (container as any).setAttribute = (name: string, value: string) => { attrs[name] = value; };
+    (container as any).getAttribute = (name: string) => attrs[name] ?? null;
+    (container as any).focus = (opts?: unknown) => { focused.push(opts); };
+
+    scroll.focusMessages();
+
+    expect(attrs.tabindex).toBe('-1');
+    expect(focused).toEqual([{ preventScroll: true }]);
+  });
+});

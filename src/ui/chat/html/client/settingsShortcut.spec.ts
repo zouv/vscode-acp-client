@@ -139,7 +139,7 @@ function shortcutItems(values?: Partial<Record<string, string | null>>): any[] {
   return [
     { key: 'panel.shortcut.scrollTop', group: 'shortcuts', type: 'shortcut', label: 'Scroll to top', value: bind('scrollTop', 'Alt+KeyA') },
     { key: 'panel.shortcut.scrollBottom', group: 'shortcuts', type: 'shortcut', label: 'Scroll to bottom', value: bind('scrollBottom', 'Alt+KeyE') },
-    { key: 'panel.shortcut.focusInput', group: 'shortcuts', type: 'shortcut', label: 'Focus the input', value: bind('focusInput', 'Alt+KeyI') },
+    { key: 'panel.shortcut.focusInput', group: 'shortcuts', type: 'shortcut', label: 'Focus the input or messages', value: bind('focusInput', 'Alt+KeyI') },
     { key: 'panel.shortcut.previousSession', group: 'shortcuts', type: 'shortcut', label: 'Previous session', value: bind('previousSession', 'Alt+KeyP') },
     { key: 'panel.shortcut.nextSession', group: 'shortcuts', type: 'shortcut', label: 'Next session', value: bind('nextSession', 'Alt+KeyN') },
     { key: 'panel.shortcut.closeSession', group: 'shortcuts', type: 'shortcut', label: 'Close session', value: bind('closeSession', 'Alt+KeyW') },

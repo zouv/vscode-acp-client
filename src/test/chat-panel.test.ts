@@ -870,6 +870,7 @@ suite('chat panel: draft page creates the session on first send', () => {
 
   class DraftSessionManager extends SessionManager {
     readonly created: Array<{ agentName: string; cwd?: string }> = [];
+    readonly createdSubagent: Array<string | undefined> = [];
     readonly sent: Array<{ sessionId: string; prompt: unknown }> = [];
     readonly ensured: string[] = [];
     failCreateWith: string | null = null;
@@ -888,10 +889,11 @@ suite('chat panel: draft page creates the session on first send', () => {
 
     override async createSession(
       agentName: string,
-      opts: { focus?: boolean; cwd?: string } = {},
+      opts: { focus?: boolean; cwd?: string; subagentModel?: string } = {},
     ): Promise<SessionInfo> {
       if (this.failCreateWith) { throw new Error(this.failCreateWith); }
       this.created.push({ agentName, cwd: opts.cwd });
+      this.createdSubagent.push(opts.subagentModel);
       const sessionId = `draft-session-${this.created.length}`;
       registerFakeSession(this, sessionId, agentName, { configOptions: this.configOptionsForNew });
       return {
@@ -1301,6 +1303,39 @@ suite('chat panel: draft page creates the session on first send', () => {
     }
     return out;
   }
+
+  test('a draft sub-agent model reaches createSession and the meta advertises support', async function () {
+    const { harness, manager } = draftHarness();
+    harness.host.onMessage({ type: 'listDraftOptions', draftId: 'd-sub' });
+    assert.strictEqual(messagesOf(harness, 'draftOptions')[0].subagentModelsSupported, true);
+
+    harness.host.onMessage({
+      type: 'createDraftAndSend', draftId: 'd1', cwd: '/dir', text: 'hello',
+      subagentModel: 'm2',
+    });
+    await waitFor(() => manager.sent.length > 0, 'the prompt to be sent');
+    assert.strictEqual(manager.createdSubagent[0], 'm2');
+
+    harness.host.onFocusChanged({ agentName: 'Claude Code', sessionId: manager.sent[0].sessionId });
+    const focus = messagesOf(harness, 'focus').pop() as { meta?: Record<string, unknown> };
+    assert.strictEqual(focus?.meta?.subagentModelsSupported, true);
+    assert.strictEqual(focus?.meta?.subagentModel, null,
+      'the stub manager records the choice only when it owns the sdk session map');
+  });
+
+  test('setSubagentModel updates the Claude session meta immediately', async function () {
+    const { harness } = draftHarness();
+    harness.host.onFocusChanged({ agentName: 'Claude Code', sessionId: 'placeholder-session' });
+    const before = messagesOf(harness, 'focus').pop() as { meta?: Record<string, unknown> };
+    assert.strictEqual(before?.meta?.subagentModelsSupported, true);
+    assert.strictEqual(before?.meta?.subagentModel, null);
+
+    harness.host.onMessage({ type: 'setSubagentModel', sessionId: 'placeholder-session', modelId: 'm2' });
+    await waitFor(
+      () => messagesOf(harness, 'meta').some(m => (m as { meta?: Record<string, unknown> }).meta?.subagentModel === 'm2'),
+      'meta carrying the chosen sub-agent model',
+    );
+  });
 
   test('the picks are applied to the new session BEFORE its first message', async function () {
     const { harness, manager } = draftHarness();

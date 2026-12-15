@@ -14,6 +14,8 @@ export interface AgentProfile {
   readonly messageFork: boolean;
   /** Accepts extra model ids via `_meta.extraModels`. */
   readonly customModels: boolean;
+  /** Accepts a separate sub-agent model (Claude via `CLAUDE_CODE_SUBAGENT_MODEL`). */
+  readonly subagentModel: boolean;
   /**
    * Extra `_meta` merged into session/new | load | resume requests. `routingEnv` is the
    * provider env of a derived connection that must travel with every session (Claude only).
@@ -24,6 +26,8 @@ export interface AgentProfile {
 export interface SessionMetaOptions {
   customModelIds: readonly string[];
   routingEnv?: Record<string, string>;
+  /** Model id for sub-agents; omitted/null = inherit the main agent's model. */
+  subagentModel?: string;
 }
 
 function extraModelsMeta(customModelIds: readonly string[]): Record<string, unknown> {
@@ -41,12 +45,24 @@ const claudeProfile: AgentProfile = {
   nesting: 'claude-code',
   messageFork: true,
   customModels: true,
-  sessionMeta({ customModelIds, routingEnv }) {
+  subagentModel: true,
+  sessionMeta({ customModelIds, routingEnv, subagentModel }) {
+    const routingActive = !!routingEnv && Object.keys(routingEnv).length > 0;
+    const env = {
+      ...(routingActive ? routingEnv : {}),
+      ...(subagentModel ? { CLAUDE_CODE_SUBAGENT_MODEL: subagentModel } : {}),
+    };
+    const hasEnv = Object.keys(env).length > 0;
     // The settings tier wins over `~/.claude/settings.json`, which applies after the process env.
-    const routing = routingEnv && Object.keys(routingEnv).length > 0
-      ? { claudeCode: { options: { env: { ...routingEnv }, settings: { env: { ...routingEnv }, apiKeyHelper: '' } } } }
-      : {};
-    return orUndefined({ ...extraModelsMeta(customModelIds), ...routing });
+    const claudeCode = hasEnv
+      ? {
+        options: {
+          env: { ...env },
+          settings: { env: { ...env }, ...(routingActive ? { apiKeyHelper: '' } : {}) },
+        },
+      }
+      : undefined;
+    return orUndefined({ ...extraModelsMeta(customModelIds), ...(claudeCode ? { claudeCode } : {}) });
   },
 };
 
@@ -57,6 +73,7 @@ const codexProfile: AgentProfile = {
   nesting: 'flat',
   messageFork: true,
   customModels: true,
+  subagentModel: false,
   sessionMeta({ customModelIds }) {
     return orUndefined(extraModelsMeta(customModelIds));
   },
@@ -69,6 +86,7 @@ const genericProfile: AgentProfile = {
   nesting: 'flat',
   messageFork: false,
   customModels: false,
+  subagentModel: false,
   sessionMeta: () => undefined,
 };
 

@@ -2,6 +2,23 @@
 
 > 接上篇：[chat-panel-input.md](chat-panel-input.md)
 
+### 5.35 权限抽屉：与表单抽屉同形，贴在输入框上方（CUSTOM-20261001-158）
+
+用户要求（原话）："询问权限的弹框…需改为跟选项弹框类似，在输入框上面弹出"。
+
+| 关注点 | 规则 |
+|---|---|
+| 两层 | 记录区一行（⏳ + 标题 + `Review`）+ 本体在 `#permDrawer`（body 级浮层）。与表单（152）**逐条同构**——两者都是"agent 被挂住等你点一下"的东西，没有理由长得不一样 |
+| 两个抽屉可以同时存在 | 同一会话先来表单又来权限是真实组合。**各有各的容器与高度变量**（`--vac-elic-h` / `--vac-perm-h`），`.perm-drawer` 的 `bottom` = `composer-h + elic-h` ⇒ 权限**贴在表单上面**，不相交、不需要 JS 协调。权限抽屉单独的 `max-height: min(50vh, 320px)`（权限提示天然短；两个 70vh 叠起来会淹没面板） |
+| 为什么另起容器而不是并进 `#elicDrawer` | 后者由 `elicitationView` 端到端拥有（forms / dismissed / tabs / collapsed / ResizeObserver）。塞两种 state 进去要引入"谁拥有 body"的协调器 + 跨类型 tab/收起语义，收益只是一个 CSS 变量 |
+| 显示 = 记录驱动 | `permissionDrawer.sync()` 从转录算 pending（按聚焦会话过滤），由 boot 的**唯一入口 `syncDrawers()`** 在六处（boot/focus/sessionClosed/append/revise/resetTranscript）对账。宿主不知道有抽屉这回事 |
+| 子会话归属（2026-10-29） | `PermissionBridge.setSessionResolver` 把 sub-agent 子会话 id 解析到父会话：`Pending` 保留原始 id（`cancelSubagent` 用）与 `panelSessionId`（记录锚点），`cancelSession` / `hasPendingFor` 双匹配。这样父会话的抽屉能作答，而 `cancelTurn(parent)` 也能把子会话的待决请求答成 cancelled |
+| 没有"收起" | 与表单刻意不同：权限请求是阻塞的，收起它没有意义；记录行的 `Review` 是唯一的主动打开入口。Escape 不接管 |
+| 回答路径唯一 | 发送与"发送中"守卫都在 `permissionView.answer(host, promptId, optionId)`（`links.ts` 只把按钮解析到宿主：`.perm` **或** `.perm-drawer`，与表单的写法一致）。按钮在两个宿主里都存在，两处各自发送就是两份知识；发送中禁用**全文档**同 promptId 的按钮 |
+| 发送中守卫（2026-11-08） | 按 **promptId** 记 `{at, timer}`（不再是模块级布尔）：切会话 `setSession` 清全部、`sync` 只保留仍 pending 的、20s 超时兜底。旧实现在 A 会话点完后切到 B，A 的更新被 boot 丢掉 ⇒ 标志永久卡住，**所有会话**的权限按钮都看起来可点却没有反应。现在清的是那一条 prompt，同会话的其它请求不受牵连 |
+| 高度让位 | 消息区 `padding-bottom` 与 `#jumpToLatest` 的 `bottom` 都把两个变量**相加**（`composer-h + elic-h + perm-h`）。观察器 + 显式 poke 两条腿（pitfall #27：ResizeObserver 回调按帧投递，不是每个宿主都送达） |
+| 桩 DOM 注意 | 客户端用 `document.querySelectorAll('[data-perm-option]')` 找按钮——测试桩的 `document` 起初**没有** `querySelectorAll`，那会让"发送中禁用"这条断言永远绿（假阴性）。桩已补上（解析到 body） |
+
 ### 5.36 记住用户选过的模式（CUSTOM-20261001-159/160）
 
 用户要求："记住我的模式选择，下次打开新会话时默认使用此模式（比如这个会话我改成了 bypass）"。

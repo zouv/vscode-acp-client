@@ -108,6 +108,8 @@
 | 为什么要播种切换基线 | 应用完 `this.choices.set(sessionId, choiceState(sessionId))`。**不播种反而静默**（`syncChoices` 在 `!previous` 时 return），真正会出噪声的时序是：agent 在应用前先推过一次 `session/update`（`onSessionUpdate` 拿**默认值**当基线），应用后的通知 diff 非空 ⇒ 播出一条用户**从未做过**的切换。这是 pitfall #34 那套"两份副本 + 去重"的既定前提 |
 | 不可覆盖的边界 | 全新环境（本进程没开过该 agent 的会话、globalState 也空）仍然只有输入框 —— 没有会话就没有地方问，这是这条路的**固有边界**，不是漏做 |
 | 验收 | 桩 DOM：`chat-client.test.ts` 的 `draft composer options` 套件（渲染、迟到的应答、不发 setConfigOption、重试带当前选择、切回不丢）。宿主：`chat-panel.test.ts` 的草稿套件（空也回话、load/resume 两条时序、应用在首条消息之前、陈旧值跳过、失败留痕、应用不播报切换）。布局：`preview-records.mjs` 的 `#composerdraft*` 档（卡片 + 完整底栏） |
+| 子代理模型选择器（2026-12-15） | 底栏主模型选择器右侧新增 `.picker[data-category="subagent"]`（`composer.buildSubagentPicker` / `renderSubagentMenu` / `subagentConnectionItems`），仅 `subagentModelsSupported` 为 true（Claude）时渲染。`Same as main` = 不设环境变量；其余候选与主模型选择器「当前连接」规则一致：提供商连接/提供商模型用该提供商模型列表，Agent default 用内置模型 + 全局自定义模型（`agentDefaultItems` 同序）。按钮 `title = "Sub Agent: <完整模型名>"`，`max-width:160px` 省略显示。草稿选择存 `draft.subagentModel` 随 `createDraftAndSend` 下发；会话切换发 `setSubagentModel`，宿主 `ChatPanelHost.metaOf` 通过 `SessionManager.getSubagentModel` 下发；`AgentProfile.claudeProfile.sessionMeta` 把模型写入 `_meta.claudeCode.options.env.CLAUDE_CODE_SUBAGENT_MODEL`（settings tier 同步），已有会话由 `SessionManager.setSubagentModel/applySubagentModel` 重新 `session/resume` 应用并恢复原有配置项 |
+| Alt+I 焦点循环（2026-12-15） | `html/client/shortcuts.ts` 的 `focusInput`：`document.activeElement` 在 `#composer` 内 → `scroll.focusMessages()`；否则 → `composer.focusInput()`。`#messages` 静态带 `tabindex="-1"`，`scroll.focusMessages` 兜底补属性并用 `preventScroll` 聚焦 |
 
 ### 5.33 表单抽屉：分页 / 下拉 / 收起（CUSTOM-20260930-152）
 
@@ -137,22 +139,6 @@
 | 已答判定 | 从 **DOM** 读（DOM 就是表单状态）：radio/checkbox 看 `checked`，文本框看非空。`onDrawerChange`（容器上的 change/input 委托）负责重算 tab 圆点/进度/未答提示 —— 少了它，勾选框不会让进度动（第一版就漏了） |
 | 桩 DOM 的两个约束 | ①客户端代码里**不要用带值的属性选择器**（`[data-x="v"]`）——`src/test/chat-client.test.ts` 的桩只支持 `[attr]`，用它会让"找不到自己的 input"的 bug 在测试里永远绿；一律 `querySelectorAll('[attr]')` + 过滤（`inputsNamed`/`findByAttr`）。②`loadClient` 刻意不加载 boot，所以抽屉的**请求/应答**接线由 `NS.elicitationView.init()` 自己完成，测试直接调它 |
 
-### 5.35 权限抽屉：与表单抽屉同形，贴在输入框上方（CUSTOM-20261001-158）
-
-用户要求（原话）："询问权限的弹框…需改为跟选项弹框类似，在输入框上面弹出"。
-
-| 关注点 | 规则 |
-|---|---|
-| 两层 | 记录区一行（⏳ + 标题 + `Review`）+ 本体在 `#permDrawer`（body 级浮层）。与表单（152）**逐条同构**——两者都是"agent 被挂住等你点一下"的东西，没有理由长得不一样 |
-| 两个抽屉可以同时存在 | 同一会话先来表单又来权限是真实组合。**各有各的容器与高度变量**（`--vac-elic-h` / `--vac-perm-h`），`.perm-drawer` 的 `bottom` = `composer-h + elic-h` ⇒ 权限**贴在表单上面**，不相交、不需要 JS 协调。权限抽屉单独的 `max-height: min(50vh, 320px)`（权限提示天然短；两个 70vh 叠起来会淹没面板） |
-| 为什么另起容器而不是并进 `#elicDrawer` | 后者由 `elicitationView` 端到端拥有（forms / dismissed / tabs / collapsed / ResizeObserver）。塞两种 state 进去要引入"谁拥有 body"的协调器 + 跨类型 tab/收起语义，收益只是一个 CSS 变量 |
-| 显示 = 记录驱动 | `permissionDrawer.sync()` 从转录算 pending（按聚焦会话过滤），由 boot 的**唯一入口 `syncDrawers()`** 在六处（boot/focus/sessionClosed/append/revise/resetTranscript）对账。宿主不知道有抽屉这回事 |
-| 子会话归属（2026-10-29） | `PermissionBridge.setSessionResolver` 把 sub-agent 子会话 id 解析到父会话：`Pending` 保留原始 id（`cancelSubagent` 用）与 `panelSessionId`（记录锚点），`cancelSession` / `hasPendingFor` 双匹配。这样父会话的抽屉能作答，而 `cancelTurn(parent)` 也能把子会话的待决请求答成 cancelled |
-| 没有"收起" | 与表单刻意不同：权限请求是阻塞的，收起它没有意义；记录行的 `Review` 是唯一的主动打开入口。Escape 不接管 |
-| 回答路径唯一 | 发送与"发送中"守卫都在 `permissionView.answer(host, promptId, optionId)`（`links.ts` 只把按钮解析到宿主：`.perm` **或** `.perm-drawer`，与表单的写法一致）。按钮在两个宿主里都存在，两处各自发送就是两份知识；发送中禁用**全文档**同 promptId 的按钮 |
-| 发送中守卫（2026-11-08） | 按 **promptId** 记 `{at, timer}`（不再是模块级布尔）：切会话 `setSession` 清全部、`sync` 只保留仍 pending 的、20s 超时兜底。旧实现在 A 会话点完后切到 B，A 的更新被 boot 丢掉 ⇒ 标志永久卡住，**所有会话**的权限按钮都看起来可点却没有反应。现在清的是那一条 prompt，同会话的其它请求不受牵连 |
-| 高度让位 | 消息区 `padding-bottom` 与 `#jumpToLatest` 的 `bottom` 都把两个变量**相加**（`composer-h + elic-h + perm-h`）。观察器 + 显式 poke 两条腿（pitfall #27：ResizeObserver 回调按帧投递，不是每个宿主都送达） |
-| 桩 DOM 注意 | 客户端用 `document.querySelectorAll('[data-perm-option]')` 找按钮——测试桩的 `document` 起初**没有** `querySelectorAll`，那会让"发送中禁用"这条断言永远绿（假阴性）。桩已补上（解析到 body） |
 
 > 续：[chat-panel-input-2.md](chat-panel-input-2.md)
 

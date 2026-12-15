@@ -244,8 +244,14 @@ export const bootClient = `
   function applyFocus(summary, snapshot, meta) {
     // [CUSTOM- Remember the OUTGOING session's position before its
     // DOM is replaced - the same session may come back later (tab switch).
-    NS.scroll.remember(currentSessionId);
-    currentSessionId = summary ? summary.sessionId : null;
+    // A duplicate focus for the SAME session while its restore is still settling
+    // must not overwrite the saved position with the clamped height from before
+    // markdown arrived.
+    var nextSessionId = summary ? summary.sessionId : null;
+    var sameSettling = currentSessionId === nextSessionId
+      && !!(NS.scroll.isSettling && NS.scroll.isSettling());
+    if (!sameSettling) { NS.scroll.remember(currentSessionId); }
+    currentSessionId = nextSessionId;
     syncSideOrigin(summary);
     // [CUSTOM- Times 按会话记：换会话就要换成**那个会话**的值（没有记录就是默认值，
     // 草稿页与空态走的也是这一条）。状态机在 client/times.ts，这里只做"焦点变了"这一声通知。

@@ -188,6 +188,10 @@ export interface SessionMeta {
    * 在目标连接上新开会话。缺省 = 不提供（与旧客户端兼容）。
    */
   modelProviders?: ModelProviderChoice[];
+  /** [CUSTOM- Explicit sub-agent model for this session (null/absent = follow the main model). */
+  subagentModel?: string | null;
+  /** [CUSTOM- This agent supports a separate sub-agent model (currently Claude Code). */
+  subagentModelsSupported?: boolean;
 }
 
 /** Incremental patch for an existing transcript entry (streaming text, status). */
@@ -526,7 +530,7 @@ export type ExtToChat =
   // 校验后才下发，陈旧无害。
   // 定向发给发起请求的那个面（同 058 那四条——这是"某个文档正在编辑的草稿"）；
   // `draftId` 同样不能省：应答回来时用户可能已经换了草稿，客户端据它丢弃过期结果。
-  | { type: 'draftOptions'; draftId: string; agentName: string | null; baseAgentName?: string | null; providerId?: string; providerName?: string; configOptions: SessionConfigOption[]; availableCommands: SessionMeta['availableCommands']; customModels: CustomModel[]; customModelsSupported?: boolean; defaultCustomModels?: CustomModel[]; modelProviders?: ModelProviderChoice[] }
+  | { type: 'draftOptions'; draftId: string; agentName: string | null; baseAgentName?: string | null; providerId?: string; providerName?: string; configOptions: SessionConfigOption[]; availableCommands: SessionMeta['availableCommands']; customModels: CustomModel[]; customModelsSupported?: boolean; defaultCustomModels?: CustomModel[]; modelProviders?: ModelProviderChoice[]; subagentModelsSupported?: boolean }
   // [CUSTOM- 2026-11-21] 宿主的快照变了（该 agent 刚建出第一条会话 / 配置项更新）：
   // 已经打开的草稿页据此重新请求 'listDraftOptions'，否则它会一直停在空输入卡。
   | { type: 'draftOptionsChanged'; agentName: string }
@@ -615,6 +619,8 @@ export type ChatToExt =
   | { type: 'forgetRestorable'; sessionId: string }
   | { type: 'setRestorePref'; value: RestoreChoice }
   | { type: 'sendPrompt'; sessionId: string; text: string }
+  // [CUSTOM- 切换子代理模型（会话作用域，守卫之后）；modelId=null 回到跟随主模型。
+  | { type: 'setSubagentModel'; sessionId: string; modelId: string | null }
   | { type: 'openSide'; sessionId: string; selectedText?: string }
   | { type: 'sideFocus'; sessionId: string }
   | { type: 'sideClose'; sessionId: string }
@@ -680,6 +686,8 @@ export type ChatToExt =
     additionalDirectories?: string[];
     // [CUSTOM- 草稿页选中的模型所属提供商：会话建在这个提供商的派生连接上（见 ModelProviders）。
     providerId?: string;
+    // [CUSTOM- 草稿页选中的子代理模型（缺省 = 跟随主模型）。
+    subagentModel?: string;
   }
   // 草稿页要"显示完整"：问宿主有没有该 agent 上一次会话
   // 的配置项/命令快照（草稿还没有 session，这些在 ACP 里只存在于会话上）。

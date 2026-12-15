@@ -158,7 +158,7 @@ export function body(surface: SurfaceKey = 'view', mermaidSrc = ''): string {
            refreshBusy. aria-relevant="additions" keeps text appended to an
            existing node from being re-announced. -->
       <div id="messages" class="messages" role="log" aria-live="polite"
-           aria-relevant="additions" aria-busy="false"></div>
+           aria-relevant="additions" aria-busy="false" tabindex="-1"></div>
       <!-- "Jump to latest" 同样搬进列（原在 .message-area
            上）。它的 left:50% 以定位祖先为基准：锚在 .message-area 时无侧栏恰好居中（两者
            中心重合，所以这个偏差一直没被看见），但钉住大纲栏以后列中心变成 (W−S)/2、按钮

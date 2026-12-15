@@ -109,8 +109,17 @@ export const shortcutsClient = `
   function execute(action, event) {
     if (action === 'scrollTop' && NS.scroll && NS.scroll.jumpToTop) { NS.scroll.jumpToTop(); }
     else if (action === 'scrollBottom' && NS.scroll && NS.scroll.jumpToLatest) { NS.scroll.jumpToLatest(); }
-    else if (action === 'focusInput' && NS.composer && NS.composer.isComposable
-        && NS.composer.isComposable() && NS.composer.focusInput) { NS.composer.focusInput(); }
+    else if (action === 'focusInput') {
+      // [CUSTOM- Alt+I cycles focus between the composer and the message panel:
+      // input → messages → input. Focused inside the composer moves to the transcript;
+      // anywhere else (including the transcript) moves back to the input.
+      var active = document.activeElement;
+      var inComposer = !!(active && active.closest && active.closest('#composer'));
+      if (inComposer) {
+        if (NS.scroll && NS.scroll.focusMessages) { NS.scroll.focusMessages(); }
+      } else if (NS.composer && NS.composer.isComposable
+          && NS.composer.isComposable() && NS.composer.focusInput) { NS.composer.focusInput(); }
+    }
     else if (action === 'previousSession' && NS.tabs && NS.tabs.activateRelative) { NS.tabs.activateRelative(-1); }
     else if (action === 'nextSession' && NS.tabs && NS.tabs.activateRelative) { NS.tabs.activateRelative(1); }
     // 与 tab 上的 × / 中键 / 右键 Close 共用 closeModel 那条路（草稿丢弃、待恢复遗忘、

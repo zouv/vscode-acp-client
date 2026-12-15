@@ -32,7 +32,9 @@
 **诊断**：`focus:<容器类>`（聚焦变化，强制记）、`wheel-card:<容器类>` / `wheel-gate:<容器类>`
 （只在**换了卡片**时记一条，避免每 700ms 一条把日志桥的共享配额吃光，见 §5.46 的配额规矩）。
 
-**验收**：`src/test/chat-client.test.ts` 的 scroll 桩套件覆盖无纵向内层、横向-only、小幅纵横溢出、双轴输入、失效焦点、完整中键候选链与滚动条焦点隔离；当前完整宿主 **898 passing**。`node scripts/preview-records.mjs --wheel-scroll-probe` 用 CDP 真实坐标输入覆盖十二档 wheel（含用户消息卡片的未聚焦 / 已聚焦两档）、原生横条点击和直接/嵌套 diff 几何；`--middle-scroll-probe` 覆盖未聚焦、聚焦、普通区域、横向-only、横向工具与纵向嵌横向六档。两者都检查实际滚动位置、Tail、样式恢复与 pageerror；合成 `PointerEvent` 不会触发原生 autoscroll，不能替代。真机验收见 `docs/03-验收清单.md` 246–249、256。
+**验收**：`src/test/chat-client.test.ts` 的 scroll 桩套件覆盖无纵向内层、横向-only、小幅纵横溢出、双轴输入、失效焦点、完整中键候选链与滚动条焦点隔离；当前完整宿主 **902 passing**。`node scripts/preview-records.mjs --wheel-scroll-probe` 用 CDP 真实坐标输入覆盖十二档 wheel（含用户消息卡片的未聚焦 / 已聚焦两档）、原生横条点击和直接/嵌套 diff 几何；`--middle-scroll-probe` 覆盖未聚焦、聚焦、普通区域、横向-only、横向工具与纵向嵌横向六档。两者都检查实际滚动位置、Tail、样式恢复与 pageerror；合成 `PointerEvent` 不会触发原生 autoscroll，不能替代。真机验收见 `docs/03-验收清单.md` 246–249、256。
+
+**会话切换恢复要跨 markdown 回填落定（2026-12-15）**：`hydrate` 完成时 markdown 尚未回填，DOM 高度偏小；`restore()` / `toBottom()` 按压缩高度写入会被浏览器夹断，随后 `markdownRendered` 把内容撑高（长会话实测 `sh 42959→45155`），`afterMarkdownSlice` 的 `reassert()` 原本在 `restoreTarget === null` 时是空操作 ⇒ 贴底会话停在旧底部（本轮用户消息处），且重复 `focus` 的 `remember()` 把夹断值写回 `offsets`。现在 `toBottom()` 置 `pendingBottom`，`reassert()` 跨 markdown 分片重新贴底（写 `scrollHeight`），`onRecordResize` / `reflow` / `contentvisibilityautostatechange` 也认这个意图；真实用户滚动或 `jumpTo*` 清除它；`remember()` 在待恢复期间保存目标而不是当前夹断值；`boot.applyFocus` 在同会话且 `scroll.isSettling()` 时跳过 `remember()`。`scroll.focusMessages()` 同时供 `Alt+I` 把焦点切到带 `tabindex="-1"` 的 `#messages`。
 
 ### 5.54 Tail（消息面板自动追尾）与会话级开关的「落定」（2026-10-28）
 

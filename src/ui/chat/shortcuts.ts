@@ -22,7 +22,7 @@ export const DEFAULT_SHORTCUTS: Readonly<Record<ShortcutAction, string>> = Objec
 export const SHORTCUT_ACTION_LABELS: Readonly<Record<ShortcutAction, string>> = Object.freeze({
   scrollTop: 'Scroll to top',
   scrollBottom: 'Scroll to bottom',
-  focusInput: 'Focus the input',
+  focusInput: 'Focus the input or messages',
   previousSession: 'Previous session',
   nextSession: 'Next session',
   closeSession: 'Close session',

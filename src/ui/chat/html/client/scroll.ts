@@ -27,6 +27,9 @@ export const scrollClient = `
   var restoreAnchor = null;
   var restoreEpoch = 0;
   var anchorPending = false;
+  // [CUSTOM- 切换会话 / 恢复贴底后，markdown 回填会把记录撑高：先把「贴底」这个意图留着，
+  // 等 markdown 分片落地时重新压回底部。真实用户滚动后才放弃（与 restoreTarget 同一条规矩）。
+  var pendingBottom = false;
 
   // [CUSTOM- Tail 的**根本保证**（见 init 里的说明）：记录节点高度一变就把视口压回底部。
   // 观察的是 #messages 的直系子节点，因为它们是高度变化的发生地。
@@ -686,6 +689,10 @@ export const scrollClient = `
     if (fromUser && restoreTarget !== null && container && Math.abs(container.scrollTop - expectedTop) > 2) {
       restoreTarget = null;
     }
+    if (fromUser && pendingBottom && container) {
+      pendingBottom = false;
+      restoreAnchor = null;
+    }
     // Layout reads stay in the rAF pass while a user gesture is held (scroll
     // events can arrive several times per frame and a forced layout each time
     // makes native thumb drags lag). Normal wheel/keyboard/layout scrolls keep
@@ -989,7 +996,7 @@ export const scrollClient = `
   function reflow() {
     if (!container) { return; }
     if (gestureHeld()) { scheduleRecompute(); return; }
-    var keepBottom = pinned || tail;
+    var keepBottom = pinned || tail || pendingBottom;
     recompute();
     if (keepBottom) {
       // [CUSTOM- 原来这里直写 scrollTop（绕过 writeTop）⇒ 它引发的 scroll 事件会被
@@ -1093,7 +1100,7 @@ export const scrollClient = `
    * （pinned / Jump 的判定仍由 follow() 与 scroll 事件负责，这里不抢）。
    */
   function onRecordResize() {
-    if (!container || !tail || gestureHeld() || restoreTarget !== null) { return; }
+    if (!container || (!tail && !pendingBottom) || gestureHeld() || restoreTarget !== null) { return; }
     // 关着的抽屉/卡片重建也会触发它；只关心"还没到底"这一种情况。
     var max = container.scrollHeight - container.clientHeight;
     if (max <= 0) { return; }
@@ -1107,7 +1114,10 @@ export const scrollClient = `
     pinned = true;
     hideJump();
     restoreTarget = null;
+    restoreAnchor = null;
+    pendingBottom = true;
     writeTop(container.scrollHeight);
+    expectedTop = container.scrollTop;
     logScrollState('toBottom', true);
   }
 
@@ -1122,6 +1132,7 @@ export const scrollClient = `
     pinned = true;
     hideJump();
     restoreTarget = null;
+    pendingBottom = false;
     if (NS.tail && NS.tail.resumeFromJump) { NS.tail.resumeFromJump(); }
     writeTop(container.scrollHeight);
   }
@@ -1136,6 +1147,7 @@ export const scrollClient = `
     bottomFrameEpoch++;
     cancelTail('scroll');
     restoreTarget = null;
+    pendingBottom = false;
     restoreAnchor = null;
     restoreEpoch++;
     anchorPending = false;
@@ -1169,6 +1181,8 @@ export const scrollClient = `
     pinned = false;
     showJump();
     restoreTarget = null;
+    pendingBottom = false;
+    restoreAnchor = null;
     writeTop(top);
     recompute();
     logScrollState('jumpTo', true);
@@ -1176,6 +1190,19 @@ export const scrollClient = `
 
   /** True while the view sticks to the bottom (diagnostics/tests). */
   function isPinned() { return pinned; }
+
+  /** True while a session-switch restore (offset or bottom) has not settled yet. */
+  function isSettling() { return pendingBottom || restoreTarget !== null; }
+
+  /** Put keyboard focus on the transcript scroll container (Alt+I cycle). */
+  function focusMessages() {
+    if (!container || typeof container.focus !== 'function') { return; }
+    if (container.setAttribute && container.getAttribute && !container.getAttribute('tabindex')) {
+      container.setAttribute('tabindex', '-1');
+    }
+    try { container.focus({ preventScroll: true }); }
+    catch (e) { container.focus(); }
+  }
 
   /**
    * [CUSTOM- 2026-11-16] Jump to an absolute scroll offset (record search).
@@ -1195,6 +1222,8 @@ export const scrollClient = `
     pinned = false;
     showJump();
     restoreTarget = null;
+    pendingBottom = false;
+    restoreAnchor = null;
     writeTop(target);
     recompute();
     logScrollState('jumpToOffset', true);
@@ -1237,7 +1266,13 @@ export const scrollClient = `
   // 只记 top 的话，一个本来贴底的会话切回来会停在半空；只记 pinned 又会丢掉阅读位置。
   function remember(sessionId) {
     if (!container || !sessionId) { return; }
-    var saved = { top: container.scrollTop, pinned: pinned };
+    // [CUSTOM- 恢复/贴底意图尚未落地时，别把「压缩高度下被夹断的 scrollTop」当成
+    // 用户阅读位置存进记忆：否则每次切回来都回到同一个错位。贴底意图照实记成 pinned。
+    var savedTop = container.scrollTop;
+    var savedPinned = pinned;
+    if (pendingBottom) { savedPinned = true; }
+    else if (restoreTarget !== null) { savedTop = restoreTarget; }
+    var saved = { top: savedTop, pinned: savedPinned };
     // Intrinsic sizes belong to DOM instances; absolute offsets drift after hydrate.
     // Hit-test a visible record without measuring every offscreen body.
     if (!pinned && document.elementsFromPoint && container.getBoundingClientRect) {
@@ -1261,6 +1296,8 @@ export const scrollClient = `
   function restore(sessionId) {
     restoreEpoch++;
     restoreAnchor = null;
+    restoreTarget = null;
+    pendingBottom = false;
     // A late scroll from the previous session must not cancel the new session's
     // Tail: clear the gesture silently (no cancelTail) and drop the wheel window.
     resetGesture();
@@ -1299,11 +1336,17 @@ export const scrollClient = `
    * leave the viewport somewhere else). No-op once the user has scrolled.
    */
   function reassert() {
-    if (!container || restoreTarget === null || gestureHeld()) { return; }
-    var top = restoreTarget;
-    if (restoreAnchor && container.contains(restoreAnchor.node)) {
+    if (!container || gestureHeld()) { return; }
+    if (restoreTarget === null && !pendingBottom) { return; }
+    var top;
+    if (restoreTarget === null) {
+      // 贴底恢复：markdown 撑高后重新贴到底（写 scrollHeight 会被浏览器夹到 max）。
+      top = container.scrollHeight;
+    } else if (restoreAnchor && container.contains(restoreAnchor.node)) {
       var delta = restoreAnchor.node.getBoundingClientRect().top - container.getBoundingClientRect().top - restoreAnchor.offset;
       top = container.scrollTop + delta;
+    } else {
+      top = restoreTarget;
     }
     if (Math.abs(container.scrollTop - top) > 0.5) { writeTop(top); }
     expectedTop = container.scrollTop;
@@ -1321,7 +1364,8 @@ export const scrollClient = `
   }
 
   function scheduleAnchorReassert() {
-    if (anchorPending || !restoreAnchor || restoreTarget === null || !NS.dom || !NS.dom.schedule) { return; }
+    if (anchorPending || !NS.dom || !NS.dom.schedule) { return; }
+    if (!pendingBottom && !(restoreAnchor && restoreTarget !== null)) { return; }
     anchorPending = true;
     var epoch = restoreEpoch;
     NS.dom.schedule(function () {
@@ -1358,6 +1402,8 @@ export const scrollClient = `
     // [CUSTOM- 记录区搜索的命中位置是一个 Range，没有节点可交给 jumpTo。
     jumpToOffset: jumpToOffset,
     isPinned: isPinned,
+    isSettling: isSettling,
+    focusMessages: focusMessages,
     // [CUSTOM- 几何写入方（输入卡 / 表单抽屉 / 权限抽屉）改完高度后喊一声。
     // 这三个变量都进 #messages 的 padding-bottom，是这个 bug 的第一嫌疑：它们变了而视口判定
     // 没跟着重算，就会表现成"到底了却看不全"（176 修过一次）。同一条诊断、同一个节流。

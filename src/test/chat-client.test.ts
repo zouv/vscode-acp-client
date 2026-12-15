@@ -4958,6 +4958,56 @@ suite('chat client logic: draft composer options (stub DOM)', () => {
     assert.strictEqual(sent.providerId, undefined, 'no provider is carried');
   });
 
+  test('sub-agent model picker mirrors the current connection models and rides the draft send', () => {
+    const { NS, input, sendBtn, pickers, posted, docListeners } = draftComposer();
+    NS.composer.setDraft({ draftId: 'd1', cwd: '/tmp/x', agentName: 'Claude Code' });
+    NS.composer.setDraftOptions({
+      draftId: 'd1',
+      agentName: 'Claude Code',
+      configOptions: [{
+        id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'm1',
+        options: [{ value: 'm1', name: 'Model One' }],
+      }],
+      availableCommands: [],
+      customModels: [
+        { modelId: 'm1', name: 'Model One' },
+        { modelId: 'm2', name: 'Model Two' },
+      ],
+      customModelsSupported: true,
+      defaultCustomModels: [
+        { modelId: 'm1', name: 'Model One' },
+        { modelId: 'm2', name: 'Model Two' },
+      ],
+      subagentModelsSupported: true,
+    });
+    posted.length = 0;
+
+    const subagent = pickers.querySelectorAll('.picker')
+      .find(node => node.getAttribute('data-category') === 'subagent')!;
+    assert.ok(subagent, 'the sub-agent picker is rendered next to the main model picker');
+    const btn = subagent.querySelector('.picker-btn')!;
+    assert.strictEqual(btn.title, 'Sub Agent: Same as main agent');
+    dispatchClick(btn, docListeners);
+    const labels = subagent.querySelectorAll('.picker-item')
+      .map(item => (item.querySelector('.picker-item-label') ?? item).textContent);
+    assert.deepStrictEqual(labels, ['Same as main', 'Model One', 'Model Two']);
+
+    const picked = subagent.querySelectorAll('.picker-item')
+      .find(item => item.textContent.includes('Model Two'))!;
+    dispatchClick(picked, docListeners);
+    assert.strictEqual(posted.length, 0, 'draft picks stay local until the session is created');
+    const updated = pickers.querySelectorAll('.picker')
+      .find(node => node.getAttribute('data-category') === 'subagent')!;
+    assert.strictEqual(updated.querySelector('.picker-btn')!.textContent, 'Model Two');
+    assert.strictEqual(updated.querySelector('.picker-btn')!.title, 'Sub Agent: Model Two');
+
+    input.value = 'go';
+    dispatchClick(sendBtn, docListeners);
+    const sent = posted.find(message => message.type === 'createDraftAndSend') as Record<string, any>;
+    assert.ok(sent);
+    assert.strictEqual(sent.subagentModel, 'm2');
+  });
+
   test('the picks ride along with the message that creates the session', () => {
     const { NS, input, sendBtn, pickers, posted, docListeners } = draftComposer();
     NS.composer.setDraft(draft('d1'));
@@ -11499,6 +11549,51 @@ suite('chat client logic: provider sessions in the model picker (stub DOM)', () 
     dispatchClick(items[1], h.docListeners);
     const set = h.posted.filter(message => message.type === 'setConfigOption');
     assert.deepStrictEqual(set, [{ type: 'setConfigOption', sessionId: 's1', configId: 'model', value: 'deepseek-v4-pro' }]);
+  });
+
+  test('a session sub-agent picker offers the same connection models and posts setSubagentModel', () => {
+    const h = pickerHarness();
+    h.NS.composer.setFocus(session('s1'), {
+      configOptions: [modelOption('m1')],
+      customModels: [
+        { modelId: 'm1', name: 'M1' },
+        { modelId: 'm2', name: 'M2' },
+      ],
+      customModelsSupported: true,
+      providerId: 'deepseek',
+      providerName: 'Deepseek',
+      modelProviders: [{
+        id: 'deepseek', name: 'Deepseek', apiType: 'anthropic',
+        models: [{ modelId: 'm1', name: 'M1' }, { modelId: 'm2', name: 'M2' }],
+        compatible: true,
+      }],
+      subagentModelsSupported: true,
+      subagentModel: null,
+    });
+    const subagent = h.pickers.querySelectorAll('.picker')
+      .find(node => node.getAttribute('data-category') === 'subagent')!;
+    assert.ok(subagent);
+    dispatchClick(subagent.querySelector('.picker-btn')!, h.docListeners);
+    const items = subagent.querySelectorAll('.picker-item');
+    assert.deepStrictEqual(items.map(item => (item.querySelector('.picker-item-label') ?? item).textContent),
+      ['Same as main', 'M1', 'M2']);
+    h.posted.length = 0;
+    dispatchClick(items[2], h.docListeners);
+    assert.deepStrictEqual(h.posted, [{ type: 'setSubagentModel', sessionId: 's1', modelId: 'm2' }]);
+
+    h.NS.composer.setMeta({
+      configOptions: [modelOption('m1')],
+      customModels: [{ modelId: 'm1', name: 'M1' }, { modelId: 'm2', name: 'M2' }],
+      customModelsSupported: true,
+      providerId: 'deepseek',
+      providerName: 'Deepseek',
+      subagentModelsSupported: true,
+      subagentModel: 'm2',
+    });
+    const updated = h.pickers.querySelectorAll('.picker')
+      .find(node => node.getAttribute('data-category') === 'subagent')!;
+    assert.strictEqual(updated.querySelector('.picker-btn')!.textContent, 'M2');
+    assert.strictEqual(updated.querySelector('.picker-btn')!.title, 'Sub Agent: M2');
   });
 
   test('switching to another provider asks for confirmation and copies context by default', () => {

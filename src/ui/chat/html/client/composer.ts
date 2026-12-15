@@ -84,6 +84,9 @@ export const composerClient = `
     customModelsSupported: false,
     // [CUSTOM- 当前 agent 是否支持消息级 fork（来自 meta）：Fork/Rewind 菜单据此提示。
     messageFork: false,
+    // [CUSTOM- 子代理模型选择器（Claude 支持独立子代理模型；其余 agent 不显示）。
+    subagentModelsSupported: false,
+    subagentModel: null,
     attachments: [],
     slashIndex: 0,
     slashMatches: [],
@@ -484,6 +487,7 @@ export const composerClient = `
         // [CUSTOM- 草稿页显式勾选的额外根目录（additionalDirectories）。
         additionalDirectories: state.additionalDirectories
       };
+      if (state.subagentModel) { outbound.subagentModel = state.subagentModel; }
       // [CUSTOM- 2026-12-08] 草稿页显式选了模型时，目标 agent 由**模型分组**决定：
       // · Agent default 模型 → 基础 agent（providerId 缺省）；
       // · 提供商模型 → 基础 agent + providerId。
@@ -1235,18 +1239,165 @@ export const composerClient = `
       lastLeft = picker;
       if (option.category === 'model') { modelPicker = lastLeft; }
     }
-    // 徽标紧跟在模型选择器右侧；没有模型选择器时留在左侧簇的末尾。
+    // [CUSTOM- 子代理模型选择器紧跟主模型选择器；随后是 Agent map 徽标。
+    var subagentPicker = state.subagentModelsSupported ? buildSubagentPicker() : null;
     var insertAt = pickersEl.childNodes.length;
     if (modelPicker) {
       for (var m = 0; m < insertAt; m++) {
         if (pickersEl.childNodes[m] === modelPicker) { insertAt = m + 1; break; }
       }
     }
+    if (subagentPicker) {
+      pickersEl.insertBefore(subagentPicker, pickersEl.childNodes[insertAt] || null);
+      insertAt++;
+    }
     for (var k = 0; k < extras.length; k++) {
       pickersEl.insertBefore(extras[k], pickersEl.childNodes[insertAt] || null);
       insertAt++;
     }
     if (mode) { pickersEl.appendChild(buildPicker(mode)); }
+  }
+
+  /** [CUSTOM- 当前主模型所在连接（提供商 id 或 null=Agent default）。 */
+  function subagentProviderId() {
+    if (!state.draft) { return state.providerId || null; }
+    var selected = selectedModelValue();
+    if (selected !== null) {
+      var hit = providerModelInfo(selected);
+      return hit ? String(hit.provider.id) : null;
+    }
+    return state.draftProviderId || null;
+  }
+
+  /** [CUSTOM- 子代理模型候选：与主代理模型选择器「当前连接」那一段的规则一致。 */
+  function subagentConnectionItems(providerId) {
+    var out = [];
+    if (providerId) {
+      var providers = state.modelProviders || [];
+      var provider = null;
+      for (var i = 0; i < providers.length; i++) {
+        if (providers[i] && String(providers[i].id) === String(providerId)) { provider = providers[i]; break; }
+      }
+      var models = provider && provider.models && provider.models.length ? provider.models
+        : (state.providerId && String(state.providerId) === String(providerId) ? (state.customModels || []) : []);
+      for (var j = 0; j < models.length; j++) {
+        var model = models[j];
+        if (!model || !model.modelId) { continue; }
+        out.push({ value: String(model.modelId), name: model.name || model.modelId, description: model.description || '' });
+      }
+      return { providerId: providerId, providerName: (provider && (provider.name || provider.id)) || state.providerName || providerId, items: out };
+    }
+    var option = null;
+    var options = state.configOptions || [];
+    for (var k = 0; k < options.length; k++) {
+      if (options[k] && options[k].category === 'model') { option = options[k]; break; }
+    }
+    if (option) {
+      var items = agentDefaultItems(option);
+      for (var a = 0; a < items.length; a++) {
+        if (!items[a] || items[a].value === undefined) { continue; }
+        out.push({ value: String(items[a].value), name: items[a].name || String(items[a].value), description: items[a].description || '' });
+      }
+    } else {
+      var custom = state.customModels || [];
+      for (var b = 0; b < custom.length; b++) {
+        if (!custom[b] || !custom[b].modelId) { continue; }
+        out.push({ value: String(custom[b].modelId), name: custom[b].name || custom[b].modelId, description: custom[b].description || '' });
+      }
+    }
+    return { providerId: null, providerName: 'Agent default', items: out };
+  }
+
+  function subagentModelLabel(value, items) {
+    if (!value) { return 'Same as main'; }
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].value === String(value)) { return items[i].name; }
+    }
+    var custom = customModelName(value);
+    if (custom !== null) { return custom; }
+    return String(value);
+  }
+
+  function buildSubagentPicker() {
+    var wrap = NS.dom.el('div', 'picker');
+    wrap.setAttribute('data-category', 'subagent');
+    var btn = NS.dom.el('button', 'picker-btn');
+    btn.type = 'button';
+    var conn = subagentConnectionItems(subagentProviderId());
+    var label = subagentModelLabel(state.subagentModel, conn.items);
+    btn.title = 'Sub Agent: ' + (state.subagentModel ? label : 'Same as main agent');
+    var glyph = NS.icons && NS.icons.icon ? NS.icons.icon('subagent', 'picker-icon') : null;
+    if (glyph) { btn.appendChild(glyph); }
+    btn.appendChild(NS.dom.el('span', 'picker-label', label));
+    wrap.appendChild(btn);
+    var menu = NS.dom.el('div', 'picker-menu');
+    wrap.appendChild(menu);
+    btn.addEventListener('click', function (event) {
+      event.stopPropagation();
+      var wasOpen = menu.className.indexOf('open') !== -1;
+      closeMenus();
+      if (!wasOpen) {
+        menu.className = 'picker-menu open';
+        renderSubagentMenu(menu);
+      }
+    });
+    return wrap;
+  }
+
+  function subagentChoiceItem(menu, value, label, description, active) {
+    var item = NS.dom.el('button', 'picker-item' + (active ? ' active' : ''), '');
+    item.type = 'button';
+    var body = NS.dom.el('span', 'picker-item-body');
+    body.appendChild(NS.dom.el('span', 'picker-item-label', label));
+    if (description) {
+      body.appendChild(NS.dom.el('span', 'picker-item-desc', description));
+      item.title = description;
+    }
+    item.appendChild(body);
+    if (active) {
+      var check = NS.icons && NS.icons.icon ? NS.icons.icon('check', 'picker-check') : null;
+      if (check) { item.appendChild(check); }
+    }
+    item.setAttribute('aria-pressed', active ? 'true' : 'false');
+    item.addEventListener('click', function (event) {
+      event.stopPropagation();
+      closeMenus();
+      var next = value || null;
+      state.subagentModel = next;
+      if (state.draft) {
+        state.draft.subagentModel = next;
+        renderPickers();
+        return;
+      }
+      renderPickers();
+      NS.bridge.post({
+        type: 'setSubagentModel',
+        sessionId: state.sessionId,
+        modelId: next
+      });
+    });
+    return item;
+  }
+
+  function renderSubagentMenu(menu) {
+    NS.dom.clear(menu);
+    menu.appendChild(NS.dom.el('div', 'picker-title', 'Sub Agent'));
+    menu.appendChild(markGroupItem(subagentChoiceItem(menu, '', 'Same as main',
+      'Sub-agents use the main model', !state.subagentModel)));
+    var conn = subagentConnectionItems(subagentProviderId());
+    providerGroupHeader(menu, conn.providerName, conn.providerId ? null : 'agent');
+    if (conn.items.length === 0) {
+      menu.appendChild(menuNote('No models are configured for this connection. Add them under Settings > Model providers.'));
+      return;
+    }
+    for (var i = 0; i < conn.items.length; i++) {
+      var entry = conn.items[i];
+      var custom = customModelOf(entry.value);
+      var name = custom && custom.name ? custom.name : entry.name;
+      var desc = (custom && custom.description) || entry.description || '';
+      menu.appendChild(markGroupItem(subagentChoiceItem(
+        menu, entry.value, name, desc, String(state.subagentModel || '') === entry.value)));
+    }
   }
 
   function buildPicker(option) {
@@ -2065,6 +2216,8 @@ export const composerClient = `
     state.baseAgentName = null;
     state.defaultCustomModels = [];
     state.agentDefaultModels = [];
+    state.subagentModelsSupported = false;
+    state.subagentModel = draft && draft.subagentModel ? String(draft.subagentModel) : null;
     state.running = false;
     state.loading = false;
     state.draft = draft ? { draftId: draft.draftId, cwd: draft.cwd || null } : null;
@@ -2140,6 +2293,9 @@ export const composerClient = `
     // [CUSTOM- 可选提供商（草稿页模型菜单按它分组）。
     state.modelProviders = Object.prototype.toString.call(payload.modelProviders) === '[object Array]'
       ? payload.modelProviders : [];
+    state.subagentModelsSupported = payload.subagentModelsSupported === true;
+    if (!state.subagentModelsSupported) { state.subagentModel = null; }
+    else if (state.draft && state.draft.subagentModel) { state.subagentModel = String(state.draft.subagentModel); }
     // The user's own picks outrank the snapshot's values: this draft may have been focused
     // before, and the answer always arrives with the snapshot's (agent-side) current values.
     applyDraftSelections();
@@ -2355,6 +2511,9 @@ export const composerClient = `
       state.providerName = typeof meta.providerName === 'string' && meta.providerName ? meta.providerName : null;
       // [CUSTOM- 消息级 fork：Fork/Rewind 菜单据此提示当前 agent 支不支持。
       state.messageFork = meta.messageFork === true;
+      state.subagentModelsSupported = meta.subagentModelsSupported === true;
+      state.subagentModel = typeof meta.subagentModel === 'string' && meta.subagentModel
+        ? meta.subagentModel : null;
     } else {
       state.commands = [];
       state.configOptions = [];
@@ -2367,6 +2526,8 @@ export const composerClient = `
       state.providerId = null;
       state.providerName = null;
       state.messageFork = false;
+      state.subagentModelsSupported = false;
+      state.subagentModel = null;
     }
     // [CUSTOM- 已有会话：额外根目录只读（创建后锁死不可改）。
     state.addDirectoriesReadonly = true;
@@ -2413,6 +2574,9 @@ export const composerClient = `
     // [CUSTOM- 能力位（见 setFocus 的同名处理）。
     if (typeof meta.steering === 'boolean') { state.steering = meta.steering; }
     state.messageFork = meta.messageFork === true;
+    state.subagentModelsSupported = meta.subagentModelsSupported === true;
+    state.subagentModel = typeof meta.subagentModel === 'string' && meta.subagentModel
+      ? meta.subagentModel : null;
     renderPickers();
     renderContext(meta.usage);
     refreshControls();
@@ -2454,7 +2618,11 @@ export const composerClient = `
     var next = agentName || null;
     // [CUSTOM- 换了 agent，之前在这张草稿上选过的模式/模型属于**另一个 agent 的选项集**
     // （模型还可能是某家提供商的模型）：留着会在建会话时被当成坏值静默跳过。
-    if (next !== state.agentName) { selections = {}; }
+    if (next !== state.agentName) {
+      selections = {};
+      state.subagentModel = null;
+      if (state.draft) { state.draft.subagentModel = null; }
+    }
     state.agentName = next;
     // [CUSTOM- 2026-12-08] 草稿换 agent 后，旧的 providerId 同样不再适用。
     state.providerId = null;

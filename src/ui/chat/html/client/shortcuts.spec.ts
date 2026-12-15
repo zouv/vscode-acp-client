@@ -6,12 +6,16 @@ function createClient() {
   const elements: Record<string, { hidden: boolean }> = {};
   const calls: string[] = [];
   const document = {
+    activeElement: null as any,
     addEventListener: (type: string, listener: (event: any) => void) => { listeners[type] = listener; },
     getElementById: (id: string) => elements[id] ?? null,
     querySelector: () => null,
   };
   const window = { __vac: {
-    scroll: { jumpToTop: () => calls.push('top'), jumpToLatest: () => calls.push('bottom') },
+    scroll: {
+      jumpToTop: () => calls.push('top'), jumpToLatest: () => calls.push('bottom'),
+      focusMessages: () => calls.push('messages'),
+    },
     tabs: {
       activateRelative: (n: number) => calls.push(String(n)),
       closeActive: () => calls.push('close'),
@@ -32,7 +36,7 @@ function createClient() {
     listeners.keydown(event);
     return event;
   }
-  return { calls, key, shortcuts, elements, window };
+  return { calls, key, shortcuts, elements, window, document };
 }
 
 describe('chat shortcuts', () => {
@@ -102,6 +106,17 @@ describe('chat shortcuts', () => {
       { getModifierState: () => true }, { ctrlKey: true }, { defaultPrevented: true },
     ]) { key('KeyA', extra); }
     expect(calls).toEqual([]);
+  });
+
+  it('cycles Alt+I between the composer and the message panel', () => {
+    const { calls, key, document } = createClient();
+    document.activeElement = { closest: (selector: string) => selector === '#composer' ? {} : null };
+    expect(key('KeyI').defaultPrevented).toBe(true);
+    expect(calls).toEqual(['messages']);
+
+    document.activeElement = { closest: () => null };
+    expect(key('KeyI').defaultPrevented).toBe(true);
+    expect(calls).toEqual(['messages', 'input']);
   });
 
   it('does not steal keys from active overlays or outside input controls', () => {

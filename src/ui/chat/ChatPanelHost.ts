@@ -552,6 +552,8 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
   // [CUSTOM- 每个 agent 的默认模型（设置面板）也只在**新建**会话时套用；
   // 与 modeApply 同一形态：草稿页的显式选择要排在它之后。
   private readonly modelApply: Map<string, Promise<void>> = new Map();
+  /** Sessions whose config-option notifications must not print "Switched to …" notices. */
+  private readonly choiceSilence = new Set<string>();
   // [CUSTOM- 每个 agent 的默认推理强度（设置面板）：与 modelApply 同一形态，
   // 但它排在默认模型之后（模型切换可能级联出新的 effort 候选）。
   private readonly effortApply: Map<string, Promise<void>> = new Map();
@@ -746,6 +748,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       this.modeApply.delete(sessionId);
       this.modelApply.delete(sessionId);
       this.effortApply.delete(sessionId);
+      this.choiceSilence.delete(sessionId);
       // [CUSTOM- …and any wait on a background task of this session.
       this.endBackgroundTask(sessionId, 'closed');
       // [CUSTOM- Session ids are never reused: drop the title bookkeeping too.
@@ -1354,6 +1357,8 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
           from,
           // [CUSTOM- 草稿页选中的模型所属提供商（见 ModelProviders）：会话建在派生连接上。
           (msg as { providerId?: string }).providerId,
+          // [CUSTOM- 草稿页选中的子代理模型（缺省 = 跟随主模型）。
+          (msg as { subagentModel?: string }).subagentModel,
         );
         return;
       // [CUSTOM- 草稿页的输入卡该显示什么（模式/模型/命令）。同区、同样不带
@@ -1632,6 +1637,35 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       case 'sendPrompt':
         void this.handleSendPrompt(sessionId, (msg as { text?: string }).text ?? '');
         return;
+      case 'setSubagentModel': {
+        const raw = (msg as { modelId?: unknown }).modelId;
+        const next = typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+        const session = sessionOf(this.sessionManager, sessionId);
+        if (!session || !profileFor(getAgentKind(session.agentName)).subagentModel) {
+          this.pushMeta(sessionId);
+          return;
+        }
+        this.choiceSilence.add(sessionId);
+        const pending = this.sessionManager.setSubagentModel(sessionId, next);
+        this.pushMeta(sessionId);
+        void pending
+          .then(() => {
+            this.choiceSilence.delete(sessionId);
+            const state = this.choiceState(sessionId);
+            if (state) { this.choices.set(sessionId, state); }
+            this.rememberAgentOptions(sessionId);
+            this.pushMeta(sessionId);
+            this.refreshSessions();
+          })
+          .catch(e => {
+            this.choiceSilence.delete(sessionId);
+            const state = this.choiceState(sessionId);
+            if (state) { this.choices.set(sessionId, state); }
+            this.pushMeta(sessionId);
+            this.reportError(sessionId, e);
+          });
+        return;
+      }
       case 'cancelTurn':
         void this.sessionManager.cancelTurn(sessionId).catch(e => this.reportError(sessionId, e));
         this.refreshSessions();
@@ -2661,9 +2695,17 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         const previous = this.choices.get(sessionId);
         if (!previous) { return; }
         if (data.sessionUpdate === 'config_option_update') {
-          this.syncChoices(sessionId, choiceSnapshotPatched(previous, { configOptions: data.configOptions }));
+          if (this.choiceSilence.has(sessionId)) {
+            this.choices.set(sessionId, choiceSnapshotPatched(previous, { configOptions: data.configOptions }));
+          } else {
+            this.syncChoices(sessionId, choiceSnapshotPatched(previous, { configOptions: data.configOptions }));
+          }
         } else if (data.sessionUpdate === 'current_mode_update') {
-          this.syncChoices(sessionId, choiceSnapshotPatched(previous, { modeId: data.currentModeId }));
+          if (this.choiceSilence.has(sessionId)) {
+            this.choices.set(sessionId, choiceSnapshotPatched(previous, { modeId: data.currentModeId }));
+          } else {
+            this.syncChoices(sessionId, choiceSnapshotPatched(previous, { modeId: data.currentModeId }));
+          }
         }
         return;
       }
@@ -4619,6 +4661,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       defaultCustomModels: profile.customModels ? this.customModels() : [],
       // [CUSTOM- 可选提供商（草稿页的模型菜单按它分组：选中某个提供商的模型即锁定该提供商）。
       modelProviders: this.providerChoicesFor(agent),
+      subagentModelsSupported: profile.subagentModel,
     }, to);
   }
 
@@ -4880,6 +4923,8 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     // [CUSTOM- 选中的模型所属提供商：会话建在 `<agent>@<providerId>` 这条派生连接上，
     // 提供商由此锁定（换提供商要新建会话）。
     providerId?: string,
+    // [CUSTOM- 草稿页选中的子代理模型（缺省 = 跟随主模型）。
+    subagentModel?: string,
   ): Promise<void> {
     const agent = this.panelAgent(agentName);
     if (!agent) {
@@ -4900,7 +4945,16 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     log(`${LOG_PREFIX}: draft ${draftId}: creating a session for ${routed} in ${target}`);
 
     try {
-      const session = await this.sessionManager.createSession(routed, { cwd: target, focus: true, additionalDirectories });
+      const subagent = profileFor(getAgentKind(routed)).subagentModel
+        && typeof subagentModel === 'string' && subagentModel.trim()
+        ? subagentModel.trim()
+        : undefined;
+      const session = await this.sessionManager.createSession(routed, {
+        cwd: target,
+        focus: true,
+        additionalDirectories,
+        ...(subagent ? { subagentModel: subagent } : {}),
+      });
       // [CUSTOM- Remember the extra roots with the history row so reopening this
       // session (also after a window reload) can pass them to session/load.
       if (session.additionalDirectories?.length) {
@@ -6511,6 +6565,9 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       // [CUSTOM- 已开始的会话也可换提供商（2026-12-07）：与草稿页同一份候选，
       // 选中其它提供商的模型 → 客户端弹二次确认后新开会话。
       modelProviders: this.providerChoicesFor(session?.agentName ?? null),
+      // [CUSTOM- 子代理模型选择器：Claude 支持独立环境变量，其它 agent 不显示。
+      subagentModelsSupported: profile.subagentModel,
+      subagentModel: this.sessionManager.getSubagentModel(sessionId),
     };
   }
 

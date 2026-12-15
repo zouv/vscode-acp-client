@@ -83,6 +83,10 @@ export class SessionManager extends EventEmitter {
   private readonly pending = new PendingSessionState();
   private readonly connector: AgentConnector;
   private readonly inFlightTurns = new Set<string>();
+  /** Explicit per-session sub-agent model choices (undefined = follow the main model). */
+  private readonly subagentModels = new Map<string, string>();
+  /** Sessions whose sub-agent model changed mid-turn; applied once the turn settles. */
+  private readonly pendingSubagentApply = new Set<string>();
   private readonly cancelHolds = new Set<string>();
   private readonly loadingSessionIds = new Set<string>();
   private readonly updateListener?: SessionUpdateListener;
@@ -232,6 +236,8 @@ export class SessionManager extends EventEmitter {
     if (!session) { return; }
     this.releaseCancelHold(sessionId);
     if (this.inFlightTurns.delete(sessionId)) { this.emit('turn-state-changed', sessionId, false); }
+    this.subagentModels.delete(sessionId);
+    this.pendingSubagentApply.delete(sessionId);
     this.loadingSessionIds.delete(sessionId);
     this.syncLiveSessions(session.agentName);
     this.emit('session-closed', sessionId, session.agentName, reason);
@@ -336,7 +342,7 @@ export class SessionManager extends EventEmitter {
     const request = () => conn.connection.resumeSession({
       sessionId: session.sessionId, cwd: session.cwd, mcpServers: [],
       ...this.directoriesParam(session.agentName, session.additionalDirectories),
-      ...this.metaFor(session.agentName),
+      ...this.metaFor(session.agentName, { sessionId: session.sessionId }),
     });
     const timed = () => withDeadline(() => this.connector.enqueue(conn.agentId, request, { label: 'ACP session/resume' }),
       this.recoveryOptions.resumeTimeoutMs ?? 30_000, 'ACP session/resume', signal);
@@ -379,9 +385,10 @@ export class SessionManager extends EventEmitter {
 
   async createSession(
     agentName: string,
-    opts: { focus?: boolean; cwd?: string; additionalDirectories?: string[] } = {},
+    opts: { focus?: boolean; cwd?: string; additionalDirectories?: string[]; subagentModel?: string } = {},
   ): Promise<SessionInfo> {
     const { focus = true, additionalDirectories = [] } = opts;
+    const subagentModel = typeof opts.subagentModel === 'string' ? opts.subagentModel.trim() : '';
     const cwd = opts.cwd || this.resolveDefaultCwd();
 
     if (!getAgentConfig(agentName)) {
@@ -394,9 +401,12 @@ export class SessionManager extends EventEmitter {
     // Auth dialogs run between queue slots, never while holding one.
     const session = await this.withAuthRetry(agentName, conn, () => this.connector.enqueue(
       agentId,
-      expired => this.newAcpSession(agentName, agentId, conn, cwd, additionalDirectories, expired),
+      expired => this.newAcpSession(agentName, agentId, conn, cwd, additionalDirectories, expired, subagentModel || undefined),
       { label: 'ACP session/new' },
     ));
+    if (subagentModel && profileFor(getAgentKind(agentName)).subagentModel) {
+      this.subagentModels.set(session.sessionId, subagentModel);
+    }
 
     this.emit('session-created', session.sessionId, agentName, 'new' satisfies SessionOrigin);
     if (focus) { this.focusSession(session.sessionId); }
@@ -570,6 +580,11 @@ export class SessionManager extends EventEmitter {
       if (this.connectionManager.getConnection(session.agentId) === conn && this.inFlightTurns.delete(sessionId)) {
         this.releaseCancelHold(sessionId);
         this.emit('turn-state-changed', sessionId, false);
+        if (this.pendingSubagentApply.delete(sessionId)) {
+          void this.applySubagentModel(session).catch(e => {
+            logError(`SessionManager: applying subagent model after turn failed for ${sessionId}`, e);
+          });
+        }
       }
     }
   }
@@ -934,7 +949,7 @@ export class SessionManager extends EventEmitter {
         cwd,
         mcpServers: [],
         ...directories,
-        ...this.metaFor(agentName),
+        ...this.metaFor(agentName, { sessionId }),
       }), { timeoutMs: SESSION_LOAD_TIMEOUT_MS, label: 'ACP session/load' }));
       if (this.disposed || this.store.get(sessionId) !== placeholder) {
         throw new Error('Session was closed while loading.');
@@ -972,7 +987,7 @@ export class SessionManager extends EventEmitter {
         cwd,
         mcpServers: [],
         ...directories,
-        ...this.metaFor(agentName),
+        ...this.metaFor(agentName, { sessionId }),
       }), { label: 'ACP session/resume' }));
     } catch (e) {
       if (NOT_FOUND.test(String((e as Error | undefined)?.message || ''))) {
@@ -1161,14 +1176,122 @@ export class SessionManager extends EventEmitter {
    * Agent-specific `_meta` for session/new | load | resume: the custom models of the connection
    * (its provider's, or the "Agent default" group) and, on a provider connection, its routing env.
    */
-  private metaFor(agentName: string): { _meta?: Record<string, unknown> } {
+  private metaFor(
+    agentName: string,
+    opts: { sessionId?: string; subagentModel?: string } = {},
+  ): { _meta?: Record<string, unknown> } {
     const kind = getAgentKind(agentName);
     const provider = providerOfAgent(agentName);
-    const meta = profileFor(kind).sessionMeta({
+    const profile = profileFor(kind);
+    const subagentModel = profile.subagentModel
+      ? (opts.subagentModel ?? (opts.sessionId ? this.subagentModels.get(opts.sessionId) : undefined))
+      : undefined;
+    const meta = profile.sessionMeta({
       customModelIds: agentCustomModels(agentName).map(m => m.modelId),
       ...(provider ? { routingEnv: providerSessionEnv(kind, provider, resolveApiKey(provider, process.env)) } : {}),
+      ...(subagentModel ? { subagentModel } : {}),
     });
     return meta ? { _meta: meta } : {};
+  }
+
+  /** The explicit sub-agent model chosen for a session, or null when it follows the main model. */
+  getSubagentModel(sessionId: string): string | null {
+    return this.subagentModels.get(sessionId) ?? null;
+  }
+
+  async setSubagentModel(sessionId: string, modelId: string | null): Promise<void> {
+    const session = this.store.get(sessionId);
+    if (!session) { return; }
+    const profile = profileFor(getAgentKind(session.agentName));
+    if (!profile.subagentModel) { return; }
+    const next = typeof modelId === 'string' ? modelId.trim() : '';
+    const previous = this.subagentModels.get(sessionId);
+    if ((previous ?? '') === next) { return; }
+    if (next) { this.subagentModels.set(sessionId, next); }
+    else { this.subagentModels.delete(sessionId); }
+    if (this.inFlightTurns.has(sessionId)) {
+      this.pendingSubagentApply.add(sessionId);
+      return;
+    }
+    try {
+      await this.applySubagentModel(session);
+    } catch (e) {
+      if (previous) { this.subagentModels.set(sessionId, previous); }
+      else { this.subagentModels.delete(sessionId); }
+      throw e;
+    }
+  }
+
+  /**
+   * Applies a changed sub-agent model to a live session by re-resuming it with the
+   * updated `_meta`. The Claude adapter rebuilds the underlying Query when the
+   * session-defining `_meta` changes; its resumed session runs with the new env and
+   * our own config options are restored right after.
+   */
+  private async applySubagentModel(session: SessionInfo): Promise<void> {
+    if (this.store.get(session.sessionId) !== session) { return; }
+    if (this.inFlightTurns.has(session.sessionId)) {
+      this.pendingSubagentApply.add(session.sessionId);
+      return;
+    }
+    if (!profileFor(getAgentKind(session.agentName)).subagentModel) { return; }
+    const conn = this.connectionManager.getConnection(session.agentId);
+    if (!conn) { return; }
+    if (!this.connector.capabilities(session.agentName)?.resume) {
+      log(`SessionManager: agent "${session.agentName}" cannot apply a subagent model live (no session/resume)`);
+      return;
+    }
+    const previous = session.configOptions ? session.configOptions.map(o => ({ ...o })) : null;
+    const request = () => conn.connection.resumeSession({
+      sessionId: session.sessionId,
+      cwd: session.cwd,
+      mcpServers: [],
+      ...this.directoriesParam(session.agentName, session.additionalDirectories),
+      ...this.metaFor(session.agentName, { sessionId: session.sessionId }),
+    });
+    const response = await this.connector.enqueue(session.agentId, request, {
+      timeoutMs: SESSION_LOAD_TIMEOUT_MS,
+      label: 'ACP session/resume',
+    });
+    if (this.store.get(session.sessionId) !== session) { return; }
+    this.applyStateFrom(session, response);
+    this.emit('config-options-changed', session.sessionId, session.configOptions);
+    await this.restoreConfigChoices(session, previous);
+    log(`SessionManager: applied subagent model ${this.subagentModels.get(session.sessionId) ?? '(inherit)'} to ${session.sessionId}`);
+  }
+
+  /** Re-apply the pre-resume config choices (model / mode / effort / toggles). */
+  private async restoreConfigChoices(session: SessionInfo, previous: SessionConfigOption[] | null): Promise<void> {
+    if (!previous || previous.length === 0) { return; }
+    const order = (option: SessionConfigOption): number => {
+      const category = (option as { category?: unknown }).category;
+      if (category === 'model') { return 0; }
+      if (category === 'mode') { return 1; }
+      if (category === 'thought_level') { return 2; }
+      return 3;
+    };
+    const ordered = [...previous].sort((a, b) => order(a) - order(b));
+    for (const prev of ordered) {
+      const current = (session.configOptions ?? []).find(o => o.id === prev.id);
+      if (!current) { continue; }
+      const prevValue = (prev as { currentValue?: unknown }).currentValue;
+      const currentValue = (current as { currentValue?: unknown }).currentValue;
+      if (prevValue === undefined || prevValue === null) { continue; }
+      if (String(prevValue) === String(currentValue)) { continue; }
+      let value: string | boolean;
+      if (current.type === 'boolean') {
+        if (typeof prevValue !== 'boolean') { continue; }
+        value = prevValue;
+      } else {
+        if (typeof prevValue !== 'string' || !optionOffersValue(current, prevValue)) { continue; }
+        value = prevValue;
+      }
+      try {
+        await this.setConfigOption(session.sessionId, current.id, value);
+      } catch (e) {
+        log(`SessionManager: restoring ${current.id} after subagent-model resume failed: ${String(e)}`);
+      }
+    }
   }
 
   /**
@@ -1248,13 +1371,14 @@ export class SessionManager extends EventEmitter {
     cwd: string,
     additionalDirectories: string[],
     expired: AbortSignal,
+    subagentModel?: string,
   ): Promise<SessionInfo> {
     const directories = this.directoriesParam(agentName, additionalDirectories);
     const request = {
       cwd,
       mcpServers: [],
       ...directories,
-      ...this.metaFor(agentName),
+      ...this.metaFor(agentName, subagentModel ? { subagentModel } : {}),
     };
 
     // A failed session/new must not reap the process: sibling sessions live on it.
@@ -1282,4 +1406,20 @@ function modelValueOf(options: SessionConfigOption[] | null): string | undefined
   const option = (options ?? []).find(o => (o as { category?: unknown }).category === 'model');
   const value = (option as { currentValue?: unknown } | undefined)?.currentValue;
   return value === undefined || value === null ? undefined : String(value);
+}
+
+function optionOffersValue(option: SessionConfigOption, value: string): boolean {
+  const options = (option as { options?: unknown }).options;
+  if (!Array.isArray(options)) { return false; }
+  for (const entry of options as Array<{ value?: unknown; options?: unknown }>) {
+    if (!entry || typeof entry !== 'object') { continue; }
+    if (Array.isArray(entry.options)) {
+      for (const nested of entry.options as Array<{ value?: unknown }>) {
+        if (nested && String(nested.value) === value) { return true; }
+      }
+    } else if (String(entry.value) === value) {
+      return true;
+    }
+  }
+  return false;
 }

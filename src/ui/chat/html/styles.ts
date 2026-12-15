@@ -3013,7 +3013,8 @@ export function styles(): string {
   .picker-btn:hover { background: var(--vscode-list-hoverBackground); }
   /* [CUSTOM- 2026-12-08] 模型名可能很长：模型选择器单独收紧上限，别让它把输入栏撑长；
      完整名称由 composer.buildPicker 写在按钮的 title 上（悬停可见）。 */
-  .picker[data-category="model"] .picker-btn { max-width: 160px; }
+  .picker[data-category="model"] .picker-btn,
+  .picker[data-category="subagent"] .picker-btn { max-width: 160px; }
   .picker-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; opacity: .8; }
   .picker-icon svg { display: block; width: 14px; height: 14px; }
   .picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
