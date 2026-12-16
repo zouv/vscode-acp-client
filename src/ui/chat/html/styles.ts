@@ -1614,7 +1614,16 @@ export function styles(): string {
     bottom: calc(var(--vac-composer-h, 0px) + var(--vac-elic-h, 0px));
     max-height: min(50vh, 320px);
   }
-  .perm-drawer-card { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  /* [CUSTOM- 长标题（整条 shell 命令作 title）不能把抽屉撑出视口：卡片是列 flex，
+     没有 min-height:0 时子项按内容撑高、溢出压到输入卡上，作答按钮掉到视口外点不到。
+     标题区允许收缩并自己滚，按钮与提示固定贴底常驻可见。 */
+  .perm-drawer-card {
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+    flex: 1 1 auto; min-height: 0;
+  }
+  .perm-drawer-card .perm-head { min-height: 0; overflow-y: auto; align-items: flex-start; }
+  .perm-drawer-card .perm-actions,
+  .perm-drawer-card .perm-drawer-hint { flex: none; }
   .perm-drawer-hint { font-size: 0.85em; color: var(--vscode-descriptionForeground); }
   /* [CUSTOM- 抽屉的头部行没了：tab 条、进度与收起箭头合成一条 bar，
      进度与箭头靠右（用户要求）。收起时 tab 条让位给当前题的名字。 */
@@ -1745,7 +1754,7 @@ export function styles(): string {
     color: var(--vscode-editor-background);
     font-size: 0.75em; font-weight: 700; line-height: 16px; text-align: center;
   }
-  .perm-title { flex: 1; font-size: 0.95em; word-break: break-word; }
+  .perm-title { flex: 1; min-width: 0; font-size: 0.95em; word-break: break-word; overflow-wrap: anywhere; }
   .perm-kind {
     flex: none; font-size: 0.8em; padding: 0 5px; border-radius: 3px;
     color: var(--vscode-descriptionForeground);
@@ -1753,6 +1762,7 @@ export function styles(): string {
   }
   .perm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .perm-btn {
+    max-width: 100%; overflow-wrap: anywhere; text-align: left;
     padding: 3px 12px; border-radius: 4px; cursor: pointer;
     font-family: inherit; font-size: 0.92em;
     border: 1px solid var(--vscode-button-border, transparent);
@@ -2995,10 +3005,14 @@ export function styles(): string {
        配合上面去掉的通栏分隔线与四周留白。 */
     box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3));
   }
-  .composer-bar { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+  /* [CUSTOM- 底栏控件规格（2026-12-16）：左区（+ / + 选择器）可换行，右区（上下文圆环 + 发送）
+     固定靠右；所有按钮统一 26px 高、4px 圆角、同一边框/底色/字号，长标签统一省略 + title。 */
+  .composer-bar { display: flex; align-items: flex-end; gap: 6px; margin-top: 4px; }
+  .composer-leading { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+  .composer-tail { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
   /* [CUSTOM- 2026-10-29：容器吃掉剩余宽度（原来用 margin-right:auto 吃在容器外），
      这样容器内部的 mode picker 才能用 margin-left:auto 落到最右缘 = 上下文进度左侧。 */
-  .config-pickers { display: flex; flex-wrap: wrap; gap: 4px; flex: 1 1 auto; min-width: 0; }
+  .config-pickers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; }
   .picker { position: relative; }
   /* [CUSTOM- mode 独占容器内剩余空间，靠右；模型/Effort 仍在左侧。 */
   .picker[data-category="mode"] { margin-left: auto; }
@@ -3011,13 +3025,29 @@ export function styles(): string {
     font-family: inherit; font-size: 0.88em; max-width: 220px;
   }
   .picker-btn:hover { background: var(--vscode-list-hoverBackground); }
+  .composer-bar .picker-btn,
+  .agent-map-btn {
+    display: inline-flex; align-items: center; gap: 4px;
+    box-sizing: border-box; min-height: 26px; max-width: 180px;
+    padding: 0 7px;
+    background: var(--vscode-dropdown-background);
+    color: var(--vscode-dropdown-foreground);
+    border: 1px solid var(--vscode-dropdown-border);
+    border-radius: 4px; cursor: pointer;
+    font-family: inherit; font-size: 0.88em; line-height: 1.2;
+  }
+  .composer-bar .picker-btn:hover:not(:disabled),
+  .agent-map-btn:hover { background: var(--vscode-list-hoverBackground); }
+  .composer-bar .picker-btn:disabled { opacity: .5; cursor: default; }
+  .composer-bar #addBtn,
+  .composer-bar #slashBtn { width: 26px; padding: 0; justify-content: center; gap: 0; }
   /* [CUSTOM- 2026-12-08] 模型名可能很长：模型选择器单独收紧上限，别让它把输入栏撑长；
      完整名称由 composer.buildPicker 写在按钮的 title 上（悬停可见）。 */
   .picker[data-category="model"] .picker-btn,
   .picker[data-category="subagent"] .picker-btn { max-width: 160px; }
   .picker-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 14px; height: 14px; opacity: .8; }
   .picker-icon svg { display: block; width: 14px; height: 14px; }
-  .picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
   .picker-menu {
     position: absolute; bottom: 100%; left: 0; z-index: 20;
     min-width: 240px; max-width: 380px; max-height: 320px; overflow-y: auto;
@@ -3165,15 +3195,15 @@ export function styles(): string {
   /* --- Agent map（2026-11-09）--------------------------------------------
      底栏徽标 + 输入卡上方的子 agent 树浮层。面板关闭时不渲染（脚本层面），
      所以这里的 max-height/overflow 只服务打开态。 */
-  .agent-map-btn {
-    display: inline-flex; align-items: center; flex: 0 0 auto;
-    background: transparent; color: var(--vscode-descriptionForeground);
-    border: 1px solid transparent; border-radius: 3px; padding: 1px 6px;
-    font-family: inherit; font-size: 0.88em; cursor: pointer;
-    font-variant-numeric: tabular-nums;
+  .agent-map-btn { font-variant-numeric: tabular-nums; }
+  .agent-map-btn.open {
+    background: var(--vscode-list-activeSelectionBackground);
+    color: var(--vscode-list-activeSelectionForeground);
   }
-  .agent-map-btn:hover { background: var(--vscode-list-hoverBackground); color: var(--vscode-foreground); }
-  .agent-map-btn.open { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+  .agent-map-btn.running .picker-icon {
+    color: var(--vscode-progressBar-background, var(--vscode-charts-blue));
+    opacity: 1;
+  }
   .agent-map-panel {
     position: absolute; bottom: 100%; left: 0; right: 0; z-index: 31;
     display: flex; flex-direction: column; max-height: 360px;
@@ -3229,7 +3259,7 @@ export function styles(): string {
   .context-meter {
     position: relative; flex: 0 0 auto;
     display: inline-flex; align-items: center; justify-content: center;
-    width: 24px; height: 24px;
+    width: 26px; height: 26px;
     /* 2026-11-12 起它是 <button>（点开 Tip）：清掉按钮默认外观，只留圆环。 */
     background: transparent; border: 0; padding: 0; font-family: inherit;
     color: var(--vscode-descriptionForeground); cursor: pointer;
@@ -3509,9 +3539,13 @@ export function styles(): string {
   /* [CUSTOM- 通用浮层（确认 / 输入）：非模态，没有背景遮罩。
      z-index 95 高于设置面板（80 / 子面板 85）与图片放大（90），低于任何未来的系统级提示。
      定位由 client/popover.ts 按锚点算；这里只负责长相。 */
+  /* [CUSTOM- 与权限抽屉同一族：长文案（会话标题 / 模型名 / 错误说明）不能把浮层
+     撑出视口，否则底部按钮掉到屏幕外点不到。浮层限高，正文区自己滚，按钮固定可见。 */
   .popover {
     position: fixed; z-index: 95;
     min-width: 210px; max-width: min(360px, calc(100vw - 16px));
+    max-height: calc(100vh - 16px);
+    display: flex; flex-direction: column;
     padding: 10px 12px;
     background: var(--vscode-menu-background, var(--vscode-dropdown-background));
     color: var(--vscode-menu-foreground, var(--vscode-dropdown-foreground));
@@ -3520,17 +3554,18 @@ export function styles(): string {
     box-shadow: 0 4px 16px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.35));
   }
   .popover-title {
-    margin-bottom: 4px; font-weight: 600;
+    flex: none; margin-bottom: 4px; font-weight: 600;
     overflow-wrap: anywhere;
   }
   .popover-message {
+    flex: 0 1 auto; min-height: 0; overflow-y: auto;
     font-size: 0.92em; line-height: 1.45; white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  .popover-input-wrap { margin-top: 8px; }
+  .popover-input-wrap { flex: none; margin-top: 8px; }
   /* [CUSTOM- 2026-12-03 可选勾选项（删除分组时是否同时关闭会话）。 */
   .popover-check {
-    margin-top: 8px; display: flex; align-items: center; gap: 6px;
+    flex: none; margin-top: 8px; display: flex; align-items: center; gap: 6px;
     font-size: 0.9em; color: var(--vscode-descriptionForeground);
   }
   .popover-check[hidden] { display: none; }
@@ -3544,7 +3579,8 @@ export function styles(): string {
   }
   .popover-input:focus { border-color: var(--vscode-focusBorder); }
   .popover-actions {
-    display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px;
+    flex: none;
+    display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 10px;
   }
   .popover-btn {
     padding: 3px 10px; border-radius: 3px; cursor: pointer; font-family: inherit;

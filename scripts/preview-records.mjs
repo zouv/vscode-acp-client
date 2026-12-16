@@ -891,8 +891,27 @@ function driver() {
       ],
       usage: { used: 450000, size: 1000000 },
     };
+    if (location.hash.indexOf('composerbar') >= 0) {
+      composerMeta.configOptions = [
+        { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'deepseek',
+          options: [{ value: 'deepseek', name: '[sonnet] deepseek-v4.1-flash' }] },
+        { id: 'effort', name: 'Effort', category: 'thought_level', type: 'select', currentValue: 'off',
+          options: [{ value: 'off', name: 'Off' }] },
+        { id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: 'bypass',
+          options: [{ value: 'bypass', name: 'Bypass permissions' }] },
+      ];
+      composerMeta.subagentModelsSupported = true;
+      composerMeta.subagentModel = null;
+    }
     NS.composer.setFocus(
       { sessionId: SESSION, agentName: 'Claude Code', running: false, loading: false }, composerMeta);
+    if (location.hash.indexOf('composerbar') >= 0) {
+      NS.agentMap.init();
+      NS.agentMap.setFocus(SESSION);
+      NS.agentMap.setSnapshot({ type: 'agentMap', sessionId: SESSION, running: 0, agents: [
+        { agentId: 'child-1', parentId: SESSION, title: 'Explorer', state: 'idle' }
+      ] });
+    }
     // 一律走"设 value + 派发 input"而不是内部函数：这是用户真会触发的那条路径（监听器里
     // 才会 autoGrow / 弹斜杠菜单），与 preview 一贯的"别绕开真入口"一致。
     var inputEl = document.getElementById('promptInput');
@@ -1025,6 +1044,23 @@ function driver() {
         ]
       };
     }
+    if (location.hash.indexOf('long') >= 0) {
+      var longElicDesc = '这是一段很长的选项说明，用来把表单内容撑得远远超过抽屉的最大高度，确认按钮仍然可见可点。';
+      longElicDesc = longElicDesc + longElicDesc + longElicDesc + longElicDesc + longElicDesc;
+      elicState = {
+        promptId: 'preview:long',
+        sessionId: SESSION,
+        status: 'pending',
+        message: longElicDesc,
+        fields: [
+          { name: 'question_long', kind: 'select', title: 'Long question ' + longElicDesc,
+            options: [
+              { value: 'a', title: 'Option A ' + longElicDesc, description: longElicDesc },
+              { value: 'b', title: 'Option B ' + longElicDesc, description: longElicDesc }
+            ] }
+        ]
+      };
+    }
     // [CUSTOM-231 'settled' 档：**已答态**。231 之前 #elic* 十档全是 pending，
     // 回执卡（标出所选 / 折起来 / 题数）**从来没有被截过图** —— 而它正是最该看的那一面。
     // 这一档把一条 accepted 的记录喂给记录区；'free' 子档把单选答案换成一个对不上任何选项的
@@ -1141,13 +1177,20 @@ function driver() {
   // 'both' 档：表单 + 权限**同时** pending（同一会话先来表单又来权限的真实组合），
   // 两个抽屉上下堆叠，各自的高度变量相加；这一档是量"谁压在谁上面、有没有相交"的唯一现场。
   if (location.hash.indexOf('permdrawer') >= 0) {
+    var permTitle = 'cd /workspace/demo/agent-kit && ls docs/ 2>/dev/null && echo "--- docs ---"';
+    if (location.hash.indexOf('long') >= 0) {
+      permTitle = 'cd "/workspace/demo/app" && node -e "const fs=require(\\'fs\\'); function edit(p,pairs){let s=fs.readFileSync(p,\\'utf8\\');for(const [a,b] of pairs){if(!s.includes(a))throw new Error(p+\\' missing: \\'+a.slice(0,60));s=s.split(a).join(b);}fs.writeFileSync(p,s);}" && ls -la && git status --short && git diff --stat';
+      permTitle = permTitle + ' && ' + permTitle;
+      permTitle = permTitle + ' && ' + permTitle;
+      permTitle = permTitle + ' && ' + permTitle;
+    }
     var permEntries = [{
       id: 'preview-perm', kind: 'permission', at: Date.now(),
       permission: {
         promptId: 'preview:perm',
         sessionId: SESSION,
         toolCallId: 'call_preview',
-        title: 'cd /d/Git/zdev/zdev_ai_goal_loop && ls ai-starter/ 2>/dev/null && echo "--- ai-starter docs ---"',
+        title: permTitle,
         kind: 'execute',
         status: 'pending',
         options: [
@@ -1506,6 +1549,22 @@ function driver() {
     var scEl = document.getElementById('stopConfirm');
     if (scEl) { scEl.hidden = false; }
     NS.composer.init();
+  }
+  if (location.hash.indexOf('popoverlong') >= 0) {
+    NS.composer.init();
+    NS.popover.install();
+    var longTitle = 'This is a deliberately very long session title that keeps going and going so the confirmation message has to wrap across many lines ';
+    longTitle = longTitle + longTitle + longTitle + longTitle + longTitle;
+    longTitle = longTitle + longTitle + longTitle + longTitle + longTitle;
+    longTitle = longTitle + longTitle;
+    NS.popover.confirm({
+      title: 'Delete session',
+      message: 'Delete session "' + longTitle + '"? This cannot be undone.',
+      confirmLabel: 'Delete',
+      cancelLabel: 'Cancel',
+      danger: true,
+      anchor: document.getElementById('sendStopBtn')
+    });
   }
   if (location.hash.indexOf('composerbottom') >= 0) {
     messages.scrollTop = messages.scrollHeight;
@@ -2135,9 +2194,19 @@ function driver() {
       var bodyStyle = getComputedStyle(document.body);
       var composerEl = document.querySelector('.composer-card') || document.querySelector('.composer');
       var cardRect = composerEl ? composerEl.getBoundingClientRect() : null;
+      var pdButtons = permDrawerEl.querySelectorAll('.perm-btn');
+      var buttonsInDrawer = pdButtons.length > 0;
+      for (var pbi = 0; pbi < pdButtons.length; pbi++) {
+        var pbr = pdButtons[pbi].getBoundingClientRect();
+        if (pbr.top < pdRect.top - 1 || pbr.bottom > pdRect.bottom + 1 || pbr.bottom > window.innerHeight) {
+          buttonsInDrawer = false;
+        }
+      }
       out.push(JSON.stringify({
         kind: 'perm-drawer',
         hidden: !!permDrawerEl.hidden,
+        drawerH: Math.round(pdRect.height),
+        buttonsInDrawer: buttonsInDrawer,
         permH: bodyStyle.getPropertyValue('--vac-perm-h').trim(),
         elicH: bodyStyle.getPropertyValue('--vac-elic-h').trim(),
         // 抽屉下沿到输入卡上沿的距离：没有表单时应当就是 0（贴住）。
@@ -2147,6 +2216,35 @@ function driver() {
         overlapsElic: elicRect ? pdRect.bottom > elicRect.top + 1 : null,
         buttons: permDrawerEl.querySelectorAll('.perm-btn').length,
         recordRow: !!document.querySelector('.perm-pending-row')
+      }));
+    }
+    var elicDrawerProbe = document.getElementById('elicDrawer');
+    if (elicDrawerProbe && !elicDrawerProbe.hidden) {
+      var edRect = elicDrawerProbe.getBoundingClientRect();
+      var edActions = elicDrawerProbe.querySelector('.elic-actions');
+      var edActRect = edActions ? edActions.getBoundingClientRect() : null;
+      out.push(JSON.stringify({
+        kind: 'elic-drawer',
+        drawerH: Math.round(edRect.height),
+        actionsVisible: !!edActRect && edActRect.top >= 0
+          && edActRect.bottom <= window.innerHeight + 1
+          && edActRect.top >= edRect.top - 1 && edActRect.bottom <= edRect.bottom + 1
+      }));
+    }
+    var popEl = document.getElementById('popover');
+    if (popEl && !popEl.hidden) {
+      var popRect = popEl.getBoundingClientRect();
+      var popActions = popEl.querySelector('.popover-actions');
+      var popActRect = popActions ? popActions.getBoundingClientRect() : null;
+      var popMsg = popEl.querySelector('.popover-message');
+      out.push(JSON.stringify({
+        kind: 'popover',
+        popH: Math.round(popRect.height),
+        withinViewport: popRect.top >= 0 && popRect.bottom <= window.innerHeight + 1,
+        actionsVisible: !!popActRect && popActRect.top >= 0
+          && popActRect.bottom <= window.innerHeight + 1
+          && popActRect.bottom <= popRect.bottom + 1,
+        messageScrolls: !!popMsg && popMsg.scrollHeight > popMsg.clientHeight + 1
       }));
     }
     var segs = messages.querySelectorAll('.tool-seg');
@@ -2375,6 +2473,40 @@ function driver() {
       }));
     }
     for (var wh = 0; wh < wasHidden.length; wh++) { wasHidden[wh].hidden = true; }
+    var barEl = document.querySelector('.composer-bar');
+    if (barEl) {
+      var barRect = barEl.getBoundingClientRect();
+      var barBtns = barEl.querySelectorAll('.picker-btn, .agent-map-btn, .send-stop, .context-meter');
+      var barHeights = [];
+      var barRows = [];
+      var barOverflow = false;
+      for (var bi = 0; bi < barBtns.length; bi++) {
+        var br = barBtns[bi].getBoundingClientRect();
+        if (br.width === 0 && br.height === 0) { continue; }
+        var bh = Math.round(br.height);
+        if (barHeights.indexOf(bh) < 0) { barHeights.push(bh); }
+        var brTop = Math.round(br.top);
+        if (barRows.indexOf(brTop) < 0) { barRows.push(brTop); }
+        if (br.right > barRect.right + 1 || br.left < barRect.left - 1) { barOverflow = true; }
+      }
+      var agentBtnEl = document.getElementById('agentMapBtn');
+      out.push(JSON.stringify({
+        kind: 'composer-bar',
+        barH: Math.round(barRect.height),
+        barW: Math.round(barRect.width),
+        buttonHeights: barHeights,
+        rows: barRows.length,
+        overflow: barOverflow,
+        agentHidden: agentBtnEl ? !!agentBtnEl.hidden : null,
+        agentText: agentBtnEl ? String(agentBtnEl.textContent || '') : null,
+        agentTitle: agentBtnEl ? agentBtnEl.title : null,
+        agentClass: agentBtnEl ? agentBtnEl.className : null,
+        subagentText: (function () {
+          var sub = barEl.querySelector('.picker[data-category="subagent"] .picker-btn');
+          return sub ? String(sub.textContent || '') : null;
+        })(),
+      }));
+    }
     // 真悬浮：底栏是绝对定位，消息区要靠 padding-bottom 给它让位。
     // 判据是"滚到底时最后一条记录底边到面板底边的距离"（lastGap）≥ 底栏高度 ——
     // 小于就会被输入卡压住（而且是滚不动的那种压）。
@@ -3386,6 +3518,9 @@ const SHOTS = [
   // composeroutline 是 138 那条"竖线与大纲栏左边界对齐"的验收档（探针读 dxAsideVsOutline）。
   ['#composer', 'composer-narrow'],
   ['#composerwide', 'composer-wide', '1440,1000'],
+  // 底栏控件规格：宽档单行、窄档允许换行；Agents 徽标与 picker 同规格（含图标）。
+  ['#composerbarprobe', 'composer-bar-wide', '1440,1000'],
+  ['#composerbarprobe', 'composer-bar-narrow', '500,900'],
   ['#composeroutline', 'composer-wide-outline', '1440,1000'],
   ['#composerfocus', 'composer-focus', '1440,1000'],
   ['#composerslash', 'composer-slash', '1440,1000'],
@@ -3446,6 +3581,11 @@ const SHOTS = [
   // [170] 点卡片跳转后，量与节点的重叠。
   ['#stickynarrowstickyjumpprobetop=260', 'sticky-jump-narrow'],
   ['#permdrawerbothprobe', 'perm-drawer-both', '1440,1000'],
+  // 长标题（整条 shell 命令）下作答按钮必须仍在抽屉里、可点：标题区收缩滚动，按钮贴底常驻。
+  ['#permdrawerlongprobe', 'perm-drawer-long', '1440,900'],
+  // 长会话标题的删除确认浮层：按钮必须留在视口内，超长正文在浮层内滚动。
+  ['#popoverlongprobe', 'popover-long', '1440,900'],
+  ['#eliclongprobe', 'elic-long', '1440,900'],
   // 未连接时底栏应当整块消失。
   ['#phasedisconnected', 'phase-disconnected', '1440,900'],
   // 草稿页（点「+」的新会话页）的输入卡：模式/模型/努力度三个选择器

@@ -318,28 +318,33 @@ export function body(surface: SurfaceKey = 'view', mermaidSrc = ''): string {
                下方，Send 改为图标按钮，二者与上下文进度条合并成一条置底按钮栏（pickers 靠左、
                Send 靠右）。133 起这一条整块移进 .composer-card 内（一体式卡片）。 -->
           <div class="composer-bar">
-            <!-- [CUSTOM- 输入栏左下角通用 '+' 入口：弹出一级菜单（工作区目录 / 文件或文件夹）。
-                 注意菜单**不能**带 hidden —— [hidden]{display:none!important} 会压过 .open，菜单永远不显示。 -->
-            <div class="picker" id="addPicker">
-              <button id="addBtn" class="picker-btn" type="button" title="Add to session">
-                <span class="picker-icon">+</span>
+            <div class="composer-leading">
+              <!-- [CUSTOM- 输入栏左下角通用 '+' 入口：弹出一级菜单（工作区目录 / 文件或文件夹）。
+                   注意菜单**不能**带 hidden —— [hidden]{display:none!important} 会压过 .open，菜单永远不显示。 -->
+              <div class="picker" id="addPicker">
+                <button id="addBtn" class="picker-btn" type="button" title="Add to session">
+                  <span class="picker-icon">+</span>
+                </button>
+                <div id="addMenu" class="picker-menu"></div>
+              </div>
+              <!-- [CUSTOM- '/' 入口：效果同「在输入框输入 /」——把 '/' 写进输入框并弹出命令列表
+                   （参考 Claude Code 官方插件的同款按钮）。命令列表 #slashPopup 在 .composer-inner 里。 -->
+              <button id="slashBtn" class="picker-btn" type="button" title="Commands" disabled>
+                <span class="picker-icon">/</span>
               </button>
-              <div id="addMenu" class="picker-menu"></div>
             </div>
-            <!-- [CUSTOM- '/' 入口：效果同「在输入框输入 /」——把 '/' 写进输入框并弹出命令列表
-                 （参考 Claude Code 官方插件的同款按钮）。命令列表 #slashPopup 在 .composer-inner 里。 -->
-            <button id="slashBtn" class="picker-btn" type="button" title="Commands" disabled>
-              <span class="picker-icon">/</span>
-            </button>
             <!-- [CUSTOM- Agent map 徽标（2026-11-09）：只有焦点会话有子 agent 时才出现，
-                 文案是正在跑的数量（历史 agent 也能打开面板查看）。
+                 文案是子 agent 总数（tooltip 带运行中数量；历史 agent 也能打开面板查看）。
                  2026-11-10 移到模型选择器右侧（靠左那一簇）：它现在挂在 #configPickers 里，
                  由 composer.renderPickers 重建选择器时保留，并插到 model picker 之后。 -->
-            <div id="configPickers" class="config-pickers"><button id="agentMapBtn" class="agent-map-btn" type="button" title="Agent map" hidden>0 Agents</button></div>
-            <!-- [CUSTOM- 上下文圆环（2026-11-12 起可点）：点开在上方弹出 #contextTip
-                 用量面板。button 而不是 div —— 它现在是一个入口，键盘也要能到达。 -->
-            <button id="contextMeter" class="context-meter" type="button" hidden title="Context usage" aria-haspopup="dialog" aria-expanded="false" aria-label="Context usage"></button>
-            <button id="sendStopBtn" class="send-stop send" disabled title="Send" aria-label="Send"></button>
+            <div id="configPickers" class="config-pickers"><button id="agentMapBtn" class="agent-map-btn" type="button" title="Agent map" hidden>Agents</button></div>
+            <!-- [CUSTOM- 右区：上下文圆环 + 发送固定靠右，不随左侧 picker 换行被挤走。 -->
+            <div class="composer-tail">
+              <!-- [CUSTOM- 上下文圆环（2026-11-12 起可点）：点开在上方弹出 #contextTip
+                   用量面板。button 而不是 div —— 它现在是一个入口，键盘也要能到达。 -->
+              <button id="contextMeter" class="context-meter" type="button" hidden title="Context usage" aria-haspopup="dialog" aria-expanded="false" aria-label="Context usage"></button>
+              <button id="sendStopBtn" class="send-stop send" disabled title="Send" aria-label="Send"></button>
+            </div>
           </div>
         </div>
       </div>

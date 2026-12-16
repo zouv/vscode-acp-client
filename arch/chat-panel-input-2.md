@@ -17,6 +17,7 @@
 | 回答路径唯一 | 发送与"发送中"守卫都在 `permissionView.answer(host, promptId, optionId)`（`links.ts` 只把按钮解析到宿主：`.perm` **或** `.perm-drawer`，与表单的写法一致）。按钮在两个宿主里都存在，两处各自发送就是两份知识；发送中禁用**全文档**同 promptId 的按钮 |
 | 发送中守卫（2026-11-08） | 按 **promptId** 记 `{at, timer}`（不再是模块级布尔）：切会话 `setSession` 清全部、`sync` 只保留仍 pending 的、20s 超时兜底。旧实现在 A 会话点完后切到 B，A 的更新被 boot 丢掉 ⇒ 标志永久卡住，**所有会话**的权限按钮都看起来可点却没有反应。现在清的是那一条 prompt，同会话的其它请求不受牵连 |
 | 高度让位 | 消息区 `padding-bottom` 与 `#jumpToLatest` 的 `bottom` 都把两个变量**相加**（`composer-h + elic-h + perm-h`）。观察器 + 显式 poke 两条腿（pitfall #27：ResizeObserver 回调按帧投递，不是每个宿主都送达） |
+| 超长标题（2026-12-16） | 抽屉标题常是整条 shell 命令：`.perm-drawer-card` 必须 `flex:1 1 auto; min-height:0`，`.perm-head` 在限高内 `overflow-y:auto` 自己滚，`.perm-actions` / `.perm-drawer-hint` `flex:none` 固定贴底；否则 flex 子项按内容撑高溢出抽屉，按钮掉到视口外点不到。预览档 `#permdrawerlongprobe` 的 `buttonsInDrawer` 读数兜底 |
 | 桩 DOM 注意 | 客户端用 `document.querySelectorAll('[data-perm-option]')` 找按钮——测试桩的 `document` 起初**没有** `querySelectorAll`，那会让"发送中禁用"这条断言永远绿（假阴性）。桩已补上（解析到 body） |
 
 ### 5.36 记住用户选过的模式（CUSTOM-20261001-159/160）

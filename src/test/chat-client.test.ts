@@ -4987,6 +4987,7 @@ suite('chat client logic: draft composer options (stub DOM)', () => {
     assert.ok(subagent, 'the sub-agent picker is rendered next to the main model picker');
     const btn = subagent.querySelector('.picker-btn')!;
     assert.strictEqual(btn.title, 'Sub Agent: Same as main agent');
+    assert.strictEqual(btn.textContent, 'Main', '默认态压缩显示 Main，完整说明在 title');
     dispatchClick(btn, docListeners);
     const labels = subagent.querySelectorAll('.picker-item')
       .map(item => (item.querySelector('.picker-item-label') ?? item).textContent);
@@ -10302,7 +10303,10 @@ suite('chat client logic: agent map (stub DOM)', () => {
       children: [{ agentId: 'grand-1', parentId: 'child-1', title: 'Inner', state: 'idle' }],
     }]));
     assert.strictEqual(h.btn.hidden, false);
-    assert.strictEqual(h.btn.textContent, '1 Agents');
+    assert.strictEqual(h.btn.textContent, '2 Agents', '总数含孙 agent；运行中数量进 tooltip / class');
+    assert.strictEqual(h.btn.title, '2 agents · 1 running');
+    assert.ok((h.btn.className || '').split(/\s+/).includes('running'), '有运行中的 agent 时高亮');
+    assert.ok(h.btn.querySelector('.picker-icon'), '徽标使用与 picker 相同的图标槽');
 
     dispatchClick(h.btn, h.docListeners);
     assert.strictEqual(h.panel.hidden, false, '点徽标打开面板');
@@ -10323,7 +10327,9 @@ suite('chat client logic: agent map (stub DOM)', () => {
     h.NS.agentMap.setSnapshot(snapshot([{
       agentId: 'child-1', parentId: 's1', state: 'idle', canCancel: false,
     }], 0));
-    assert.strictEqual(h.btn.textContent, '0 Agents', '历史 agent 仍在，running 为 0');
+    assert.strictEqual(h.btn.textContent, '1 Agent', '历史 agent 仍在：显示总数而不是 0');
+    assert.strictEqual(h.btn.title, '1 agent · 0 running');
+    assert.ok(!(h.btn.className || '').split(/\s+/).includes('running'), '没有运行中时不加 running 类');
     dispatchClick(h.btn, h.docListeners);
     assert.strictEqual(h.list.querySelector('.agent-map-time')!.textContent, '—');
     assert.strictEqual(h.list.querySelector('.agent-map-tokens')!.textContent, '—');
@@ -11604,6 +11610,8 @@ suite('chat client logic: provider sessions in the model picker (stub DOM)', () 
     const subagent = h.pickers.querySelectorAll('.picker')
       .find(node => node.getAttribute('data-category') === 'subagent')!;
     assert.ok(subagent);
+    assert.strictEqual(subagent.querySelector('.picker-btn')!.textContent, 'Main',
+      '默认态压缩显示 Main，给底栏让宽');
     dispatchClick(subagent.querySelector('.picker-btn')!, h.docListeners);
     const items = subagent.querySelectorAll('.picker-item');
     assert.deepStrictEqual(items.map(item => (item.querySelector('.picker-item-label') ?? item).textContent),

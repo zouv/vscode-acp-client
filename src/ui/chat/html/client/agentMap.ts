@@ -88,9 +88,17 @@ export const agentMapClient = `
     btn.hidden = !focusId || total === 0;
     if (btn.hidden) { return; }
     var running = typeof snapshot.running === 'number' ? snapshot.running : 0;
-    btn.textContent = running + ' Agents';
-    btn.title = running === 1 ? '1 agent running' : running + ' agents running';
-    btn.className = 'agent-map-btn' + (open ? ' open' : '');
+    // [CUSTOM- 统一成底栏 pill 样式（与 picker-btn 同规格）；显示子代理总数，
+    // 运行中用 class 高亮 + tooltip 写清，避免"有历史 agent 却显示 0 Agents"。
+    NS.dom.clear(btn);
+    var glyph = NS.icons && NS.icons.icon
+      ? NS.icons.icon('agent', 'picker-icon')
+      : null;
+    if (glyph) { btn.appendChild(glyph); }
+    btn.appendChild(NS.dom.el('span', 'picker-label',
+      total + (total === 1 ? ' Agent' : ' Agents')));
+    btn.title = total + (total === 1 ? ' agent' : ' agents') + ' · ' + running + ' running';
+    btn.className = 'agent-map-btn' + (running > 0 ? ' running' : '') + (open ? ' open' : '');
   }
 
   function stopTick() {

@@ -1324,7 +1324,8 @@ export const composerClient = `
     var btn = NS.dom.el('button', 'picker-btn');
     btn.type = 'button';
     var conn = subagentConnectionItems(subagentProviderId());
-    var label = subagentModelLabel(state.subagentModel, conn.items);
+    // [CUSTOM- 默认态压缩成 Main（title 仍说明 Same as main agent），给底栏让出宽度。
+    var label = state.subagentModel ? subagentModelLabel(state.subagentModel, conn.items) : 'Main';
     btn.title = 'Sub Agent: ' + (state.subagentModel ? label : 'Same as main agent');
     var glyph = NS.icons && NS.icons.icon ? NS.icons.icon('subagent', 'picker-icon') : null;
     if (glyph) { btn.appendChild(glyph); }
