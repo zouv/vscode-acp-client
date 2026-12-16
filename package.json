@@ -8,12 +8,12 @@
   "icon": "resources/icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/zouv/vscode-acp-client.git"
+    "url": "https://github.com/zouv/vscode-agent-client.git"
   },
   "bugs": {
-    "url": "https://github.com/zouv/vscode-acp-client/issues"
+    "url": "https://github.com/zouv/vscode-agent-client/issues"
   },
-  "homepage": "https://github.com/zouv/vscode-acp-client#readme",
+  "homepage": "https://github.com/zouv/vscode-agent-client#readme",
   "engines": {
     "vscode": "^1.85.0",
     "node": ">=22.13.0"
