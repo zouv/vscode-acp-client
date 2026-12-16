@@ -27,7 +27,7 @@ import * as vscode from 'vscode';
 
 import type { SessionNotification } from '@agentclientprotocol/sdk';
 
-import type { PromptResponse, SessionConfigOption } from '@agentclientprotocol/sdk';
+import type { PromptResponse, SessionConfigOption, AvailableCommand } from '@agentclientprotocol/sdk';
 // [CUSTOM- The background-form test builds a real AskUserQuestion request.
 import type { CreateElicitationRequest } from '@agentclientprotocol/sdk';
 
@@ -873,6 +873,8 @@ suite('chat panel: draft page creates the session on first send', () => {
     readonly createdSubagent: Array<string | undefined> = [];
     readonly sent: Array<{ sessionId: string; prompt: unknown }> = [];
     readonly ensured: string[] = [];
+    readonly probed: string[] = [];
+    probeResult: { configOptions: SessionConfigOption[]; availableCommands: AvailableCommand[] } | null = null;
     failCreateWith: string | null = null;
     // [CUSTOM- The session the draft creates carries a real config-option list
     // (the draft's picks are validated against it), and the applies are recorded in order with
@@ -885,6 +887,11 @@ suite('chat panel: draft page creates the session on first send', () => {
     override async ensureConnected(agentName: string): Promise<ConnectionInfo> {
       this.ensured.push(agentName);
       return {} as ConnectionInfo;
+    }
+
+    override async probeAgentOptions(agentName: string): Promise<{ configOptions: SessionConfigOption[]; availableCommands: AvailableCommand[] } | null> {
+      this.probed.push(agentName);
+      return this.probeResult;
     }
 
     override async createSession(
@@ -940,12 +947,12 @@ suite('chat panel: draft page creates the session on first send', () => {
     assert.fail(`timed out waiting for ${label}`);
   }
 
-  function draftHarness(memento?: FakeMemento): { harness: Harness; manager: DraftSessionManager } {
+  function draftHarness(memento?: FakeMemento, prefs = new StubPrefs()): { harness: Harness; manager: DraftSessionManager } {
     let manager!: DraftSessionManager;
     const harness = makeHarness('placeholder-session', 'Claude Code', handler => {
       manager = new DraftSessionManager(new AgentManager(), new ConnectionManager(handler), handler);
       return manager;
-    }, new StubPrefs(), {}, memento as unknown as vscode.Memento | undefined);
+    }, prefs, {}, memento as unknown as vscode.Memento | undefined);
     harness.surface.sent.length = 0;   // drop the attach-time boot noise
     return { harness, manager };
   }
@@ -1219,6 +1226,58 @@ suite('chat panel: draft page creates the session on first send', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test('upgrading from the legacy extension id restores its draft snapshot', function () {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'vac-draft-legacy-'));
+    const root = path.join(parent, 'zouv.vscode-agent-client');
+    const legacyDir = path.join(parent, 'zouv.vscode-acp-client');
+    try {
+      fs.mkdirSync(legacyDir, { recursive: true });
+      fs.writeFileSync(path.join(legacyDir, 'draft-options.json'), JSON.stringify({
+        'Codex CLI': { configOptions: SNAPSHOT_OPTIONS, availableCommands: [] },
+      }));
+      const { harness } = draftHarness();
+      harness.host.setStorageRoot(root);
+      harness.host.onMessage({ type: 'listDraftOptions', draftId: 'd-legacy', agentName: 'Codex CLI' });
+      assert.deepStrictEqual(messagesOf(harness, 'draftOptions')[0].configOptions, SNAPSHOT_OPTIONS);
+      assert.ok(fs.existsSync(path.join(root, 'draft-options.json')), 'the imported snapshot is persisted for next time');
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  test('a draft reuses the snapshot of a sibling provider connection for the same agent', function () {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vac-draft-options-'));
+    try {
+      const { harness } = draftHarness();
+      harness.host.setStorageRoot(dir);
+      fs.writeFileSync(path.join(dir, 'draft-options.json'), JSON.stringify({
+        'Claude Code@acme': { configOptions: SNAPSHOT_OPTIONS, availableCommands: [] },
+      }));
+      harness.host.onMessage({ type: 'listDraftOptions', draftId: 'd-base', agentName: 'Claude Code' });
+      assert.deepStrictEqual(messagesOf(harness, 'draftOptions')[0].configOptions, SNAPSHOT_OPTIONS);
+      harness.host.onMessage({ type: 'listDraftOptions', draftId: 'd-derived', agentName: 'Claude Code@acme' });
+      assert.deepStrictEqual(messagesOf(harness, 'draftOptions')[1].configOptions, SNAPSHOT_OPTIONS);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a fresh environment probes the agent when no snapshot exists yet', async function () {
+    const { harness, manager } = draftHarness(undefined, new StubPrefs(true));
+    manager.probeResult = {
+      configOptions: SNAPSHOT_OPTIONS as unknown as SessionConfigOption[],
+      availableCommands: [],
+    };
+
+    harness.host.onMessage({ type: 'listDraftOptions', draftId: 'd-fresh', agentName: 'Codex CLI' });
+    assert.deepStrictEqual(messagesOf(harness, 'draftOptions')[0].configOptions, []);
+
+    await waitFor(() => messagesOf(harness, 'draftOptionsChanged').length > 0, 'the probed snapshot announcement');
+    assert.deepStrictEqual(manager.probed, ['Codex CLI']);
+    harness.host.onMessage({ type: 'listDraftOptions', draftId: 'd-fresh', agentName: 'Codex CLI' });
+    assert.deepStrictEqual(messagesOf(harness, 'draftOptions')[1].configOptions, SNAPSHOT_OPTIONS);
   });
 
   test('a new snapshot is written to the file and announced to open drafts', function () {

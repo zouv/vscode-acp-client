@@ -414,6 +414,93 @@ export class SessionManager extends EventEmitter {
     return session;
   }
 
+  /**
+   * Reads an agent's session-scoped config options (and commands) without leaving a session
+   * behind: a fresh environment has no draft snapshot yet, and `session/new` is the only ACP
+   * call that reports `configOptions`. Creates a throwaway session and deletes it right away;
+   * skipped when the agent does not advertise `session/delete` (otherwise the empty session
+   * would pollute its history).
+   */
+  async probeAgentOptions(
+    agentName: string,
+    existingConn?: ConnectionInfo,
+  ): Promise<{ configOptions: SessionConfigOption[]; availableCommands: AvailableCommand[] } | null> {
+    if (this.disposed || !getAgentConfig(agentName)) { return null; }
+    const cwd = this.resolveDefaultCwd();
+    let conn: ConnectionInfo;
+    if (existingConn) {
+      conn = existingConn;
+    } else {
+      try {
+        conn = await this.ensureConnected(agentName, cwd);
+      } catch (e: any) {
+        log(`SessionManager: options probe could not connect ${agentName}: ${e?.message ?? e}`);
+        return null;
+      }
+    }
+    if (!this.getCachedCapabilities(agentName)?.delete) { return null; }
+    const agentId = this.agentIdFor(conn, agentName);
+    const observed = new Map<string, { configOptions?: SessionConfigOption[]; availableCommands?: AvailableCommand[] }>();
+    const listener: SessionUpdateListener = notification => {
+      const data = notification.update as {
+        sessionUpdate?: string;
+        configOptions?: SessionConfigOption[] | null;
+        availableCommands?: AvailableCommand[];
+      };
+      let entry = observed.get(notification.sessionId);
+      if (!entry) { entry = {}; observed.set(notification.sessionId, entry); }
+      if (data?.sessionUpdate === 'config_option_update' && Array.isArray(data.configOptions)) {
+        entry.configOptions = data.configOptions;
+      } else if (data?.sessionUpdate === 'available_commands_update' && Array.isArray(data.availableCommands)) {
+        entry.availableCommands = data.availableCommands;
+      }
+    };
+    this.sessionUpdateHandler?.addListener(listener);
+    let response: NewSessionResponse;
+    try {
+      response = await this.withAuthRetry(agentName, conn, () => this.connector.enqueue(
+        agentId,
+        () => conn.connection.newSession({
+          cwd,
+          mcpServers: [],
+          ...this.metaFor(agentName),
+        }),
+        { label: 'ACP session/new (options probe)' },
+      ));
+    } catch (e: any) {
+      log(`SessionManager: options probe session/new failed for ${agentName}: ${e?.message ?? e}`);
+      this.sessionUpdateHandler?.removeListener(listener);
+      return null;
+    }
+    const { sessionId } = response;
+    const seen = observed.get(sessionId);
+    const configOptions = response.configOptions && response.configOptions.length > 0
+      ? response.configOptions
+      : (seen?.configOptions ?? response.configOptions ?? []);
+    const availableCommands = seen?.availableCommands ?? [];
+    const cleanup = async (): Promise<void> => {
+      try {
+        await this.connector.enqueue(agentId, () => conn.connection.deleteSession({ sessionId }),
+          { timeoutMs: SESSION_CLOSE_TIMEOUT_MS, label: 'ACP session/delete (options probe)' });
+      } catch (e: any) {
+        if (this.getCachedCapabilities(agentName)?.close) {
+          try {
+            await this.connector.enqueue(agentId, () => conn.connection.closeSession({ sessionId }),
+              { timeoutMs: SESSION_CLOSE_TIMEOUT_MS, label: 'ACP session/close (options probe)' });
+          } catch (closeError: any) {
+            log(`SessionManager: options probe cleanup failed for ${sessionId}: ${closeError?.message ?? closeError}`);
+          }
+        }
+        log(`SessionManager: options probe delete failed for ${sessionId}: ${e?.message ?? e}`);
+      }
+      this.sessionUpdateHandler?.removeListener(listener);
+      this.pending.remove(sessionId);
+    };
+    this.pending.remove(sessionId);
+    void cleanup();
+    return { configOptions, availableCommands };
+  }
+
   /** Opens an additional session; existing ones stay alive in their tabs. */
   async newConversation(agentName?: string): Promise<SessionInfo | null> {
     const target = agentName ?? this.getActiveAgentName();

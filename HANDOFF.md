@@ -7,9 +7,9 @@
 ## 状态快照
 
 - **最近更新**：2026-12-16
-- **整体状态**：**v1.23.0 已发布**（2026-12-16；扩展 ID `zouv.vscode-agent-client`，已上架 Marketplace）。本版修复底栏折行与 Agents 徽标点击、补上子代理运行态；待真机验收（真机验收待做）。
+- **整体状态**：**v1.23.1 已发布**（2026-12-16；扩展 ID `zouv.vscode-agent-client`，GitHub Release `v1.23.1`）。本版修复草稿页切到 Codex 等无快照时底栏选择器消失（旧快照导入 + 派生连接回退 + 全新环境临时会话探测）；待真机验收。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-12-16）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（492 / 52 文件）、`npm test` ✅（真实宿主 **904 passing**）、`sh check-docs.sh` ✅；真机验收待做。
+- **最后验证状态**（2026-12-16）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（492 / 52 文件）、`npm test` ✅（真实宿主 **909 passing**）、`sh check-docs.sh` ✅；真机验收待做。
 
 ## 当前任务（In Progress）
 
@@ -48,13 +48,13 @@
 
 1. `npm run dev:host` 验收 2026-12-15 四项：长会话切换滚动位置、流式会话滚轮上滚不被 `reassert` 拽回底部、`Alt+I` 焦点循环、Claude 子代理模型（草稿 / 已有会话 / 运行中切换）。
 2. `npm run dev:host` 验收会话内切换提供商：Claude / Codex 各切一次；确认框取消不建会话；取消勾选后新会话不带上下文；新标签落在源会话右侧；源会话仍可继续。
-2. `npm run dev:host` 验收目录抽屉收藏：历史行星标 → 实心 + 收藏分组出现；再点取消；收藏行右侧移除；关掉抽屉再开、`Reload Window` 后收藏仍在；切换工作区后收藏按工作区隔离。
-3. `npm run dev:host` 验收 `/` 命令搜索与光标插入（有正文/选区、光标在中间、搜索过滤、Esc/回车）以及 MPE 关联下的文件链接打开；对应 `docs/03-验收清单.md` #267–#270。
-4. `npm run dev:host` 验收「Reload 后编辑区 VAC Chat 面板保留」与「连接不再自动建空会话」：开编辑区面板 → `Reload Window` → 面板应回来；恢复卡片 / New Session 草稿页正常；agent 历史里不应再新增空的 `session/new` 会话。
-5. `npm run dev:host` 验收今天的工具卡状态圆点悬停文案（Running / Completed…）；页签栏末尾 `+` 发首条消息后新页签留在末尾（分组打开时也一样）。若复现「跑到前面」，抓 `~/.vac/vac.log` 里 `[vac] draft adopt` 那一行。
-6. `npm run dev:host` 验收 v1.21.2：右键文件路径链接出现 **Copy path**（带行号复制 `path:line[-endLine]`）；点击正文链接不再让卡片跳动；置顶悬浮卡里的链接 / 文件 chip 不再触发跳转；历史抽屉只有一个目录候选时筛选 chip 仍可见、可打开 **All folders**。
-7. 按「当前任务」里 v1.21.1 / 会话页签分组 / 上下文圆环三条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
-8. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
+3. `npm run dev:host` 验收目录抽屉收藏：历史行星标 → 实心 + 收藏分组出现；再点取消；收藏行右侧移除；关掉抽屉再开、`Reload Window` 后收藏仍在；切换工作区后收藏按工作区隔离。
+4. `npm run dev:host` 验收 `/` 命令搜索与光标插入（有正文/选区、光标在中间、搜索过滤、Esc/回车）以及 MPE 关联下的文件链接打开；对应 `docs/03-验收清单.md` #267–#270。
+5. `npm run dev:host` 验收「Reload 后编辑区 VAC Chat 面板保留」与「连接不再自动建空会话」：开编辑区面板 → `Reload Window` → 面板应回来；恢复卡片 / New Session 草稿页正常；agent 历史里不应再新增空的 `session/new` 会话。
+6. `npm run dev:host` 验收今天的工具卡状态圆点悬停文案（Running / Completed…）；页签栏末尾 `+` 发首条消息后新页签留在末尾（分组打开时也一样）。若复现「跑到前面」，抓 `~/.vac/vac.log` 里 `[vac] draft adopt` 那一行。
+7. `npm run dev:host` 验收 v1.21.2：右键文件路径链接出现 **Copy path**（带行号复制 `path:line[-endLine]`）；点击正文链接不再让卡片跳动；置顶悬浮卡里的链接 / 文件 chip 不再触发跳转；历史抽屉只有一个目录候选时筛选 chip 仍可见、可打开 **All folders**。
+8. 按「当前任务」里 v1.21.1 / 会话页签分组 / 上下文圆环三条做真机验收；发现问题在 `CHANGELOG.md` 的 `[未发布]` 记修复并补测试。
+9. 验收通过后继续 `ROADMAP.md`：P1-8 连接健壮性 → P1-9 SDK 更新类型 → P1-3 打包瘦身。
 
 ## 如何运行 / 测试（Quick Verify）
 

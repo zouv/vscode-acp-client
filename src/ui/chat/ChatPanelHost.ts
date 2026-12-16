@@ -17,6 +17,7 @@ import { dirname, join } from 'node:path';
 import type { ContentBlock, SessionConfigOption, SessionConfigSelectOptions, SessionNotification } from '@agentclientprotocol/sdk';
 
 import type { SessionManager, SessionInfo } from '../../core/SessionManager';
+import type { ConnectionInfo } from '../../core/ConnectionManager';
 import type { SessionUpdateHandler, SessionUpdateListener } from '../../handlers/SessionUpdateHandler';
 import { log, logFilePath } from '../../utils/Logger';
 import { buildStamp, readPackageVersion } from '../../utils/BuildInfo';
@@ -283,6 +284,9 @@ function withNormalizedShortcuts(prefs: UiPrefs): UiPrefs {
 // 因此以 globalStorage 下的文件为准（跨窗口实时可读），globalState 只作为旧数据兜底。
 const DRAFT_OPTIONS_KEY = 'vac.draftOptions.v1';
 const DRAFT_OPTIONS_FILE = 'draft-options.json';
+// 1.23.0 起扩展 ID 改为 zouv.vscode-agent-client；旧 ID 的 globalStorage 下仍有
+// 升级前的草稿快照（否则升级后第一次切到 Codex 等新 agent，输入卡只剩 + / 发送）。
+const LEGACY_EXTENSION_IDS = ['zouv.vscode-acp-client'];
 
 /** One agent's last-seen composer options (see ChatPanelHost.rememberAgentOptions). */
 interface AgentOptionSnapshot {
@@ -539,8 +543,11 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
   /** [CUSTOM- 最近一次快捷键写入被拒的原因；设置面板重发整表时随对应行返回。 */
   private readonly shortcutWarnings: Map<ShortcutAction, string> = new Map();
   // [CUSTOM- agent → 它最后一次会话的配置项/命令快照（草稿页拿它渲染输入卡）。
-  // 只由 rememberAgentOptions 写；**不是**可写状态——用户真正生效的那份永远在 SessionManager。
+  // 只由 rememberAgentOptions / probeDraftOptions 写；**不是**可写状态——用户真正生效的那份永远在 SessionManager。
   private readonly draftOptions: Map<string, AgentOptionSnapshot> = new Map();
+  // [CUSTOM- 新环境没有任何快照时，用一次性的 session/new → session/delete 探测配置项。
+  private readonly optionProbes: Map<string, Promise<void>> = new Map();
+  private readonly optionProbed = new Set<string>();
 
   // [CUSTOM- agent → 用户最后一次**手动**选的模式（新建会话时套用）。
   // 只由 rememberUserMode 写（三个用户动作的落点），从不读 agent 自己的切换。
@@ -3896,9 +3903,10 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     this.connectingAgent = agent;
     this.postConnection('connecting');
     void this.sessionManager.ensureConnected(agent)
-      .then(async () => {
+      .then(async conn => {
         // [CUSTOM- 把"慢在哪一段"写进日志：spawn+npx+initialize 与 session/new 分开计时。
         log(`${LOG_PREFIX}: ${agent} initialized in ${Date.now() - startedAt}ms`);
+        if ((this.draftSnapshot(agent)?.configOptions.length ?? 0) === 0) { this.probeDraftOptions(agent, conn); }
         const ids = this.sessionManager.getSessionIdsForAgent(agent);
         const newest = ids[ids.length - 1];
         if (newest) {
@@ -4439,27 +4447,56 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
   private rememberAgentOptions(sessionId: string): void {
     const session = sessionOf(this.sessionManager, sessionId);
     if (!session) { return; }
-    const previous = this.draftOptions.get(session.agentName);
-    const configOptions = session.configOptions ?? [];
-    const availableCommands = wireCommands(session);
+    this.storeAgentOptions(session.agentName, session.configOptions ?? [], wireCommands(session));
+  }
+
+  /** Records one agent's composer options, persists them, and tells open drafts to re-ask. */
+  private storeAgentOptions(
+    agentName: string,
+    configOptions: SessionConfigOption[],
+    availableCommands: AgentOptionSnapshot['availableCommands'],
+  ): void {
+    const previous = this.draftOptions.get(agentName);
     const next: AgentOptionSnapshot = {
       configOptions: configOptions.length > 0 ? configOptions : (previous?.configOptions ?? []),
       availableCommands: availableCommands.length > 0 ? availableCommands : (previous?.availableCommands ?? []),
     };
     const signature = JSON.stringify(next);
     if (previous && JSON.stringify(previous) === signature) { return; }
-    this.draftOptions.set(session.agentName, next);
+    this.draftOptions.set(agentName, next);
     // globalState 只在真的变了才写：这个函数会跟着会话的每一次配置项变化跑。
     // [CUSTOM- 2026-11-21] 先并入磁盘上的其他窗口记录再写：只写本窗口内存会把
     // 另一个窗口刚记下的 agent 快照整个抹掉。
     const store: DraftOptionsStore = { ...(this.readDraftOptionsFile() ?? {}) };
-    for (const [agentName, snapshot] of this.draftOptions) { store[agentName] = snapshot; }
+    for (const [name, snapshot] of this.draftOptions) { store[name] = snapshot; }
     this.writeDraftOptionsFile(store);
     void this.globalState?.update(DRAFT_OPTIONS_KEY, store);
     // [CUSTOM- 2026-11-21] 已经打开的草稿页要跟着刷新：它在建快照之前就打开了，
     // 客户端不会自己重问 —— 不通知的话输入卡会一直停在"只有 + 和 /"。
-    this.post({ type: 'draftOptionsChanged', agentName: session.agentName });
-    log(`${LOG_PREFIX}: draft options for ${session.agentName}: ${next.configOptions.length} option(s), ${next.availableCommands.length} command(s)`);
+    this.post({ type: 'draftOptionsChanged', agentName });
+    log(`${LOG_PREFIX}: draft options for ${agentName}: ${next.configOptions.length} option(s), ${next.availableCommands.length} command(s)`);
+  }
+
+  /**
+   * Fills a missing draft snapshot in a fresh environment: probes the agent once with a
+   * throwaway session (see SessionManager.probeAgentOptions) and announces the snapshot so the
+   * open draft re-requests its options.
+   */
+  private probeDraftOptions(agent: string, existingConn?: ConnectionInfo): void {
+    if (this.optionProbes.has(agent) || this.optionProbed.has(agent) || !getAgentConfig(agent)) { return; }
+    this.optionProbed.add(agent);
+    const task = this.sessionManager.probeAgentOptions(agent, existingConn)
+      .then(snapshot => {
+        if (!snapshot || snapshot.configOptions.length === 0) { return; }
+        const current = this.draftOptions.get(agent);
+        if (current && current.configOptions.length > 0) { return; }
+        this.storeAgentOptions(agent, snapshot.configOptions, wireCommandsOf(snapshot.availableCommands));
+      })
+      .catch(e => log(`${LOG_PREFIX}: options probe for ${agent} failed: ${(e as any)?.message ?? e}`));
+    this.optionProbes.set(agent, task);
+    void task.finally(() => {
+      if (this.optionProbes.get(agent) === task) { this.optionProbes.delete(agent); }
+    });
   }
 
   /**
@@ -4667,6 +4704,9 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       modelProviders: this.providerChoicesFor(agent),
       subagentModelsSupported: profile.subagentModel,
     }, to);
+    if (agent && (snapshot?.configOptions.length ?? 0) === 0 && this.prefs.getAutoConnect()) {
+      this.probeDraftOptions(agent);
+    }
   }
 
   /**
@@ -5604,6 +5644,33 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
   setStorageRoot(root: string | undefined): void {
     this.storageRoot = root;
     this.mergeDraftOptions(this.readDraftOptionsFile());
+    this.importLegacyDraftOptions(root);
+  }
+
+  /** 从旧扩展 ID 的 globalStorage（同级目录）补回升级前的草稿快照。 */
+  private importLegacyDraftOptions(root: string | undefined): void {
+    if (!root) { return; }
+    let imported = false;
+    for (const legacyId of LEGACY_EXTENSION_IDS) {
+      const store = this.readDraftOptionsFile(join(dirname(root), legacyId, DRAFT_OPTIONS_FILE));
+      if (!store) { continue; }
+      for (const agentName of Object.keys(store)) {
+        const snapshot = store[agentName];
+        if (!snapshot) { continue; }
+        const existing = this.draftOptions.get(agentName);
+        if (existing && (existing.configOptions.length > 0 || existing.availableCommands.length > 0)) { continue; }
+        this.draftOptions.set(agentName, {
+          configOptions: snapshot.configOptions ?? [],
+          availableCommands: snapshot.availableCommands ?? [],
+        });
+        imported = true;
+      }
+    }
+    if (!imported) { return; }
+    const merged: DraftOptionsStore = {};
+    for (const [agentName, snapshot] of this.draftOptions) { merged[agentName] = snapshot; }
+    this.writeDraftOptionsFile(merged);
+    log(`${LOG_PREFIX}: imported legacy draft options`);
   }
 
   private agentCacheDir(): string | undefined {
@@ -5614,8 +5681,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     return this.storageRoot ? join(this.storageRoot, DRAFT_OPTIONS_FILE) : undefined;
   }
 
-  private readDraftOptionsFile(): DraftOptionsStore | null {
-    const file = this.draftOptionsFile();
+  private readDraftOptionsFile(file = this.draftOptionsFile()): DraftOptionsStore | null {
     if (!file) { return null; }
     try {
       const parsed = JSON.parse(readFileSync(file, 'utf8')) as DraftOptionsStore;
@@ -5657,17 +5723,43 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
    */
   private draftSnapshot(agent: string): AgentOptionSnapshot | undefined {
     const cached = this.draftOptions.get(agent);
-    if (cached && (cached.configOptions.length > 0 || cached.availableCommands.length > 0)) {
-      return cached;
-    }
+    if (this.hasDraftSnapshot(cached)) { return cached; }
     const stored = this.readDraftOptionsFile()?.[agent];
-    if (!stored) { return cached; }
-    const next: AgentOptionSnapshot = {
-      configOptions: stored.configOptions ?? [],
-      availableCommands: stored.availableCommands ?? [],
-    };
-    this.draftOptions.set(agent, next);
-    return next;
+    if (stored) {
+      const next: AgentOptionSnapshot = {
+        configOptions: stored.configOptions ?? [],
+        availableCommands: stored.availableCommands ?? [],
+      };
+      this.draftOptions.set(agent, next);
+      if (this.hasDraftSnapshot(next)) { return next; }
+    }
+    // 同一基础 agent 的派生提供商连接（`<agent>@<providerId>`）共享一套选项词表：用户之前
+    // 只在提供商连接下用过该 agent 时，基础 agent 名下没有条目，草稿页不能因此变成空输入卡。
+    const related = this.relatedDraftSnapshot(agent);
+    return related ?? cached;
+  }
+
+  private hasDraftSnapshot(snapshot: AgentOptionSnapshot | undefined): boolean {
+    return !!snapshot && (snapshot.configOptions.length > 0 || snapshot.availableCommands.length > 0);
+  }
+
+  private relatedDraftSnapshot(agent: string): AgentOptionSnapshot | undefined {
+    const base = baseAgentName(agent);
+    const stored = this.readDraftOptionsFile();
+    const entries: Array<[string, AgentOptionSnapshot | undefined]> = [];
+    for (const [name, snapshot] of this.draftOptions) { entries.push([name, snapshot]); }
+    if (stored) {
+      for (const name of Object.keys(stored)) { entries.push([name, stored[name]]); }
+    }
+    for (const [name, snapshot] of entries) {
+      if (!name || name === agent || baseAgentName(name) !== base) { continue; }
+      const next: AgentOptionSnapshot = {
+        configOptions: snapshot?.configOptions ?? [],
+        availableCommands: snapshot?.availableCommands ?? [],
+      };
+      if (this.hasDraftSnapshot(next)) { return next; }
+    }
+    return undefined;
   }
 
   /**
@@ -6784,7 +6876,11 @@ function sessionOf(manager: SessionManager, sessionId: string): SessionInfo | un
  * 否则客户端要按来源分两套读法——那正是 pitfalls #19 说的"跨边界的重复知识"。
  */
 function wireCommands(session: SessionInfo | undefined): SessionMeta['availableCommands'] {
-  return (session?.availableCommands ?? []).map(c => {
+  return wireCommandsOf(session?.availableCommands ?? []);
+}
+
+function wireCommandsOf(commands: SessionInfo['availableCommands']): SessionMeta['availableCommands'] {
+  return commands.map(c => {
     const meta = c._meta as { kind?: unknown; jetbrains?: { air?: { kind?: unknown } } } | null | undefined;
     const airKind = meta?.jetbrains?.air?.kind;
     const kind = typeof airKind === 'string' ? airKind
