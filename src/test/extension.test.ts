@@ -3,7 +3,7 @@ import * as vscode from 'vscode';
 
 import { configurationKey, resolveSetting } from '../config/SettingScope';
 
-const EXTENSION_ID = 'zouv.vscode-acp-client';
+const EXTENSION_ID = 'zouv.vscode-agent-client';
 
 const COMMANDS = [
   'vac.connectAgent',

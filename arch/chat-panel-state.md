@@ -84,8 +84,11 @@ adapter 的私有标记 `_meta."_claude/origin".kind = "task-notification"`）�
 | 退出 ③ | 看门狗超时（默认 **120 s** 无产出）| **必须说出来**：发一条通知（`background-stalled`，info 级，仅当该会话不在屏幕上 —— 与 156 同一条规则）。静默复原正是用户看到的那种"没人告诉我发生了什么" |
 
 **关键取舍**：
-- `running` 现在 = `isTurnInFlight(id) || backgroundTasks.has(id)`（`isSessionRunning`），
-  所以发送按钮、标签圆点的"正在做事"外圈都跟着它走 —— 客户端**零改动**。
+- `running` 现在 = `isTurnInFlight(id) || backgroundTasks.has(id) || agentMaps.runningCount(id) > 0`
+  （`isSessionRunning`），所以发送按钮、标签圆点的"正在做事"外圈都跟着它走。**2026-12-16**：补上
+  ACP `subagent_update` 子 agent（Agent map 的 running + requires_action）——主轮次结束但子 agent
+  仍在跑时，摘要 `running` 保持 true、`subagentsRunning` 带数量，标签圆点保持蓝色忙碌、tooltip 显示
+  `N sub-agent(s) running`；`pushAgentMap` 更新注册表后调 `refreshSessions()` 重算并推送摘要。
 - 超时窗口是**可注入的 ctor 参数**（`backgroundQuietMs`，默认 120 s，比实测看到的最长静默间隔
   57 s 宽裕一倍）；测试把它调到毫秒级。
 - 一个诚实的边界：**"任务已启动"这个信号来自 adapter 的 `rawInput`**（本仓库已有先例：074 的

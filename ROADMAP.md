@@ -13,8 +13,8 @@
 
 ## 总进度（2026-12-16 更新）
 
-**M1 独立化重构已交付 ✅ + v1.0.1～v1.22.3 已发布**（2026-10-12 起）；各版本一句话结论见
-下方「已交付里程碑」，实现细节见 `CHANGELOG.md`。下一阶段：Marketplace 上架、Codex 端到端、
+**M1 独立化重构已交付 ✅ + v1.0.1～v1.23.0 已发布**（2026-10-12 起）；各版本一句话结论见
+下方「已交付里程碑」，实现细节见 `CHANGELOG.md`。下一阶段：Marketplace 截图补齐、Codex 端到端、
 宿主实测验收与打包瘦身（P1-8 → P1-9 → P1-3）。
 
 ---
@@ -152,7 +152,7 @@ Chat 面板子系统，新增侧边栏 Dashboard（用量统计）。细节见 `
 | P2-2 | 价格表校验 | `dashboard/usage/pricing.ts` 的 `PRICING_AS_OF` 与各档价格需按官方口径复核。2026-11-19 已补 Codex/OpenAI 常用型号（gpt-5-codex、gpt-5.1-codex、o3、o4-mini 等） |
 | P2-3 | 更多 agent 接入 | 保持「加 agent 只动 `agents/AgentProfile.ts` + 配置」这一约束不被破坏；能力位现有 `transcriptStore` / `nesting` / `messageFork` / `customModels` |
 | P2-4 | ~~记录区长对话性能~~ | ✅ 2026-11-02：增量文本、合帧、预览与 prose 缓存、流式 Markdown 稳定块/尾块及原生正文渲染窗口；保留记录 DOM（非 DOM 卸载式虚拟列表），详见 `arch/chat-performance.md` |
-| P2-5 | 上架 VS Code Marketplace | 注册 publisher、准备图标与截图、按 vsce publish 流程发布。**图标已就绪**（2026-10-13，`resources/icon.{svg,png}` 由 `npm run icon` 生成）；截图待补 |
+| P2-5 | 上架 VS Code Marketplace | ✅ 首次上架（2026-12-16）：扩展 ID `zouv.vscode-agent-client`（发布者 `zouv`），1.22.3 已公开；1.23.0 随本版更新展示文案。**图标已就绪**；截图待补 |
 | P2-6 | Diff 审阅 | 工具卡的 diff 用 VS Code diff 编辑器打开；接受 / 拒绝；按轮次回滚 |
 | P2-7 | 会话级 MCP 注入 | `vac.mcpServers` 配置 → `session/new` 的 `mcpServers`（按 agent 的 `mcpCapabilities` 过滤） |
 | P2-8 | 编辑器上下文 | 发送选区 / 当前文件 / Problems 诊断到聊天；评估 `document/did*`（UNSTABLE） |

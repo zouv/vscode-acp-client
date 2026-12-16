@@ -28,8 +28,10 @@ export interface SessionSummary {
   createdAt: string;
   /** Replay-in-progress flag (`session/load`). */
   loading: boolean;
-  /** A prompt turn is running. */
+  /** A prompt turn is running, or off-turn work (background task / sub-agent) is active. */
   running: boolean;
+  /** [CUSTOM- Number of sub-agents currently running or awaiting action (agent map). */
+  subagentsRunning?: number;
   /**
    * [CUSTOM- The session produced output while it was NOT the
    * focused one — drives the tab-strip attention dot. A hint, never a

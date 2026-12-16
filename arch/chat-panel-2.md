@@ -45,7 +45,7 @@
 | 推送 | `agentMapSoon` 先比签名、再 200ms 合并（与 `refreshSessionsSoon` 同形）；`requestAgentMap` 按需 force 回；只发给 `surfaceFocused` 等于该会话的面。**绝不 per chunk 发** |
 | 停止 | `stopAgent` 先查注册表 `canCancel` 且仍在跑，再调 `SessionManager.cancelSubagent(根会话, 子会话)` |
 | 时间 | 只用 `_meta["vac/agentMap"]` 的 epoch 毫秒；缺就不发明（UI 显示 "—"）。running 的 elapsed 由客户端每 1s 从 `startedAt` 重算 |
-| 客户端 | `html/client/agentMap.ts`：徽标 + 面板；关闭时不渲染、不读布局；Escape / 点外面 / 再点徽标关闭；详情与 Stop 全部 `textContent`（无 innerHTML）。徽标是 `#configPickers` 里的非 `.picker` 子节点，`composer.renderPickers` 重建选择器时保留它并插回 **model picker 右侧**（2026-11-10）。**2026-12-16**：徽标与底栏 picker 共用 pill 规格（`agent` 图标 + 总数文案，单数 `1 Agent`；`running > 0` 加 `.running` 高亮图标），`title` 写 `<total> agent(s) · <running> running` |
+| 客户端 | `html/client/agentMap.ts`：徽标 + 面板；关闭时不渲染、不读布局；Escape / 点外面 / 再点徽标关闭；详情与 Stop 全部 `textContent`（无 innerHTML）。徽标是 `#configPickers` 里的非 `.picker` 子节点，`composer.renderPickers` 重建选择器时保留它并插回 **model picker 右侧**（2026-11-10）。**2026-12-16**：徽标与底栏 picker 共用 pill 规格（`agent` 图标 + 总数文案，单数 `1 Agent`；`running > 0` 加 `.running` 高亮图标），`title` 写 `<total> agent(s) · <running> running`。徽标点击必须 `stopPropagation`：`openPanel → renderBadge` 会重建图标/标签子节点，命中子节点的 click 冒泡到 document 时 target 已脱离 `btn`，点外关闭检查会误判并把刚打开的面板关掉。**运行态并入会话摘要**：`AgentMapStore.runningCount` 计入 `isSessionRunning`，`pushAgentMap` 后 `refreshSessions()`，`SessionSummary.subagentsRunning` 驱动标签 tooltip |
 
 ### 5.58 右侧栏的 Details 模式（2026-11-09）
 

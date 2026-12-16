@@ -3005,15 +3005,16 @@ export function styles(): string {
        配合上面去掉的通栏分隔线与四周留白。 */
     box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.3));
   }
-  /* [CUSTOM- 底栏控件规格（2026-12-16）：左区（+ / + 选择器）可换行，右区（上下文圆环 + 发送）
-     固定靠右；所有按钮统一 26px 高、4px 圆角、同一边框/底色/字号，长标签统一省略 + title。 */
+  /* [CUSTOM- 底栏控件规格（2026-12-16）：单行不换行，左区（+ /）与右区（圆环 + 发送）固定，
+     中间选择器按剩余宽度收缩并以省略号截断（title 保留完整名称），避免长标签把底栏挤成
+     参差不齐的两行；所有按钮统一 26px 高、4px 圆角、同一边框/底色/字号。 */
   .composer-bar { display: flex; align-items: flex-end; gap: 6px; margin-top: 4px; }
   .composer-leading { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
   .composer-tail { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
   /* [CUSTOM- 2026-10-29：容器吃掉剩余宽度（原来用 margin-right:auto 吃在容器外），
      这样容器内部的 mode picker 才能用 margin-left:auto 落到最右缘 = 上下文进度左侧。 */
-  .config-pickers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; }
-  .picker { position: relative; }
+  .config-pickers { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; flex: 1 1 auto; min-width: 0; }
+  .picker { position: relative; min-width: 0; flex: 0 1 auto; }
   /* [CUSTOM- mode 独占容器内剩余空间，靠右；模型/Effort 仍在左侧。 */
   .picker[data-category="mode"] { margin-left: auto; }
   .picker-btn {
@@ -3028,14 +3029,15 @@ export function styles(): string {
   .composer-bar .picker-btn,
   .agent-map-btn {
     display: inline-flex; align-items: center; gap: 4px;
-    box-sizing: border-box; min-height: 26px; max-width: 180px;
-    padding: 0 7px;
+    box-sizing: border-box; min-height: 26px; min-width: 0; max-width: 180px;
+    padding: 0 7px; overflow: hidden;
     background: var(--vscode-dropdown-background);
     color: var(--vscode-dropdown-foreground);
     border: 1px solid var(--vscode-dropdown-border);
     border-radius: 4px; cursor: pointer;
     font-family: inherit; font-size: 0.88em; line-height: 1.2;
   }
+  .agent-map-btn { flex: 0 1 auto; }
   .composer-bar .picker-btn:hover:not(:disabled),
   .agent-map-btn:hover { background: var(--vscode-list-hoverBackground); }
   .composer-bar .picker-btn:disabled { opacity: .5; cursor: default; }

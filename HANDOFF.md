@@ -7,18 +7,17 @@
 ## 状态快照
 
 - **最近更新**：2026-12-16
-- **整体状态**：**v1.22.3 已发布**（2026-12-16）。本版修复权限抽屉超长标题与确认浮层超长文案遮挡按钮、优化输入栏底栏排版并统一 Agents 徽标；v1.22.2 及更早见 `CHANGELOG`。自动验证已完成，真机验收待做。
+- **整体状态**：**v1.23.0 已发布**（2026-12-16；扩展 ID `zouv.vscode-agent-client`，已上架 Marketplace）。本版修复底栏折行与 Agents 徽标点击、补上子代理运行态；待真机验收（真机验收待做）。
 - **当前分支（必填）**：`main`。
 - **最后验证状态**（2026-12-16）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（492 / 52 文件）、`npm test` ✅（真实宿主 **904 passing**）、`sh check-docs.sh` ✅；真机验收待做。
 
 ## 当前任务（In Progress）
 
 - **2026-12-16 超长内容遮挡操作按钮排查 + 输入栏底栏排版（已随 1.22.3 发布，待真机验收）**：
-  - 权限抽屉：`styles.ts` 的 `.perm-drawer-card` 加 `flex:1 1 auto; min-height:0`，抽屉内 `.perm-head` 限高内 `overflow-y:auto`，`.perm-actions` / `.perm-drawer-hint` 固定贴底；`.perm-btn` 加 `max-width:100%; overflow-wrap:anywhere`。预览 `#permdrawerlongprobe` 读数 `drawerH:320`、`buttonsInDrawer:true`。
-  - 面板内确认浮层：`.popover` 加 `max-height:calc(100vh - 16px)` + 列 flex，`.popover-message` 自己滚、标题/勾选/输入/按钮不收缩，`.popover-actions` 允许折行。预览 `#popoverlongprobe` 读数 `withinViewport:true`、`actionsVisible:true`、`messageScrolls:true`。
-  - 其余同族容器已核对：表单抽屉（`#eliclongprobe` 读数 `actionsVisible:true`）、大纲/历史/目录/菜单/工具卡/设置面板等均有各自滚动或无底部按钮；`#agentMapPanel`、`#contextTip` 限高可滚，未发现按钮不可达。
-  - 输入栏底栏排版（2026-12-16）：`body.ts` 把 `+ /` 与上下文圆环+发送分别包进 `.composer-leading` / `.composer-tail`；`styles.ts` 统一 26px 控件规格/边框/圆角，`Sub Agent` 默认显示 `Main`；`agentMap.ts` 徽标改为图标+总数 pill。预览 `#composerbarprobe`：宽档 `rows:1`、窄档 `rows:2`、`buttonHeights:[26]`、`overflow:false`。
-  - 真机：长命令触发权限请求确认按钮可见可点；长标题会话点删除确认按钮可见；观察宽/窄面板底栏换行、Agents 徽标与选择器观感一致。
+  - 权限抽屉 `.perm-drawer-card` 加 `flex:1 1 auto; min-height:0`、`.perm-head` 限高内滚动、操作区贴底；确认浮层 `.popover` 限高可滚、按钮固定可见；其余容器已核对。
+  - 输入栏底栏排版（2026-12-16）：`body.ts` 把 `+ /` 与上下文圆环+发送分别包进 `.composer-leading` / `.composer-tail`；`styles.ts` 统一 26px 控件规格/边框/圆角，`Sub Agent` 默认显示 `Main`；`agentMap.ts` 徽标改为图标+总数 pill。
+  - 输入栏底栏单行自适应 + Agents 徽标修复 + 子代理运行态（2026-12-16，已随 1.23.0 发布）：`.config-pickers` 改 `nowrap` 且 `.picker`/`.agent-map-btn` 可收缩省略；`agentMap.ts` 徽标点击 `stopPropagation`；`AgentMapStore.runningCount` 计入 `isSessionRunning`，`pushAgentMap` 后 `refreshSessions()`，`SessionSummary.subagentsRunning` 驱动标签 tooltip（`N sub-agent(s) running`）。测试：`chat-client.test.ts` label 点击 + tooltip；`chat-panel.test.ts` 子代理运行/requires_action→idle 摘要回归；`AgentMapStore.spec.ts` runningCount。预览 `#composerbarprobe` 宽/窄档均 `rows:1`、`overflow:false`。
+  - 真机：长命令触发权限请求确认按钮可见可点；长标题会话点删除确认按钮可见；窄面板底栏保持单行、长标签省略且悬停 title 完整；点 Agents 徽标（图标/文字）可打开面板。
 
 - **2026-12-15 切会话滚动 / Alt+I / 子代理模型（实现与自动验证完成，待真机验收）**：
   - ① 切到长会话时 markdown 回填撑高导致滚动停在旧底部（本轮用户消息）：`scroll.ts` 新增 `pendingBottom` 跨 `afterMarkdownSlice` 重贴底/重对齐，`remember` 不记夹断值，`boot.applyFocus` 同会话 settle 中不 `remember`。

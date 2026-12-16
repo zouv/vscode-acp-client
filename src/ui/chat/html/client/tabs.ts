@@ -1059,7 +1059,11 @@ export const tabsClient = `
    */
   function dotStatusText(summary) {
     if (summary.waiting) { return 'Waiting for your answer'; }
-    if (summary.running) { return 'Turn in progress'; }
+    if (summary.running) {
+      var subagents = typeof summary.subagentsRunning === 'number' ? summary.subagentsRunning : 0;
+      if (subagents > 0) { return subagents === 1 ? '1 sub-agent running' : subagents + ' sub-agents running'; }
+      return 'Turn in progress';
+    }
     if (summary.loading) { return 'Loading history'; }
     if (summary.unread) { return 'New output in the background'; }
     return 'Idle';

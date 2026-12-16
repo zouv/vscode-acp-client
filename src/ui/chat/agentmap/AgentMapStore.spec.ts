@@ -79,6 +79,10 @@ describe('AgentMapStore snapshot', () => {
     store.upsert('root', { agentId: 'c', parentId: 'root', state: 'idle' });
     store.upsert('root', { agentId: 'd', parentId: 'root', state: 'failed' });
     expect(store.snapshot('root').running).toBe(2);
+    expect(store.runningCount('root')).toBe(2);
+    expect(store.runningCount('nope')).toBe(0);
+    store.upsert('root', { agentId: 'a', parentId: 'root', state: 'idle' });
+    expect(store.runningCount('root')).toBe(1);
   });
 
   it('nests grandchildren under their parentId', () => {

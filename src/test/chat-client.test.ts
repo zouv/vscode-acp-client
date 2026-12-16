@@ -1310,6 +1310,10 @@ suite('chat client logic: tab strip (stub DOM)', () => {
     };
     assert.strictEqual(stateFor({}), '/work/pavilion / State: Idle');
     assert.strictEqual(stateFor({ running: true }), '/work/pavilion / State: Turn in progress');
+    assert.strictEqual(stateFor({ running: true, subagentsRunning: 1 }),
+      '/work/pavilion / State: 1 sub-agent running', '主轮次结束后子 agent 仍在跑：不能显示 Idle');
+    assert.strictEqual(stateFor({ running: true, subagentsRunning: 2 }),
+      '/work/pavilion / State: 2 sub-agents running');
     // Waiting outranks running: the turn is alive either way, and only this one is stuck on
     // the reader — the colour ranks them the same way.
     assert.strictEqual(
@@ -10319,6 +10323,19 @@ suite('chat client logic: agent map (stub DOM)', () => {
     assert.strictEqual(rows[0].querySelector('.agent-map-tokens')!.textContent, '1.2k tok');
     assert.notStrictEqual(rows[0].querySelector('.agent-map-time')!.textContent, '—',
       'running = 从 startedAt 起的 elapsed');
+  });
+
+  test('clicking the label inside the badge opens the panel (rebuilt child must not close it)', () => {
+    const h = harness();
+    h.NS.agentMap.setFocus('s1');
+    h.NS.agentMap.setSnapshot(snapshot([{
+      agentId: 'child-1', parentId: 's1', title: 'Explorer', state: 'idle',
+    }], 0));
+    const label = h.btn.querySelector('.picker-label')!;
+    assert.ok(label, '徽标由图标 + 标签子节点组成');
+    dispatchClick(label, h.docListeners);
+    assert.strictEqual(h.panel.hidden, false,
+      '点击子节点后面板保持打开（renderBadge 重建子节点会让 target 脱离按钮）');
   });
 
   test('an agent without times shows an em dash; the badge is hidden with no agents', () => {

@@ -6829,6 +6829,36 @@ suite('chat panel: sub-agent child sessions', () => {
     assert.strictEqual(node.model, 'claude-opus-5.5');
   });
 
+  test('a running sub-agent keeps the session busy after the main turn is over', async () => {
+    const { harness } = harnessWithManager();
+    const summaryOf = () => {
+      for (let i = harness.surface.sent.length - 1; i >= 0; i--) {
+        const message = harness.surface.sent[i] as {
+          type?: string; sessions?: Array<{ sessionId: string; running: boolean; subagentsRunning?: number }>;
+        };
+        if (message.type !== 'sessionsChanged') { continue; }
+        const row = (message.sessions ?? []).find(s => s.sessionId === 'parent');
+        if (row) { return row; }
+      }
+      return undefined;
+    };
+    announce(harness, 'child-1');
+    await waitFor(() => summaryOf()?.running === true, 'the summary to report the sub-agent as running');
+    assert.strictEqual(summaryOf()?.subagentsRunning, 1);
+
+    announce(harness, 'child-2', { state: { state: 'requires_action' } });
+    await waitFor(() => summaryOf()?.subagentsRunning === 2, 'requires_action counts as active too');
+    assert.strictEqual(summaryOf()?.running, true);
+
+    announce(harness, 'child-1', { state: { state: 'idle' } });
+    await waitFor(() => summaryOf()?.subagentsRunning === 1, 'the other sub-agent still runs');
+    assert.strictEqual(summaryOf()?.running, true);
+
+    announce(harness, 'child-2', { state: { state: 'idle' } });
+    await waitFor(() => summaryOf()?.running === false, 'the last finished sub-agent drops the session back to idle');
+    assert.strictEqual(summaryOf()?.subagentsRunning, 0);
+  });
+
   test('stopAgent cancels that child only while it is cancellable and running', async () => {
     const { harness, manager } = harnessWithManager();
     announce(harness, 'child-1');

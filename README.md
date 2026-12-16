@@ -2,7 +2,7 @@
 
 <img src="resources/icon.png" width="120" alt="VAC icon" />
 
-<h1>VAC · Agent Client for VS Code</h1>
+<h1>VAC · VS Code Agent Client</h1>
 
 <p><b>在 VS Code 里和 AI 编码 agent 聊天 —— 一个不绑定模型厂商的 ACP 客户端。</b></p>
 
@@ -22,7 +22,7 @@ VAC 是一个 [ACP（Agent Client Protocol）](https://agentclientprotocol.com/)
 
 > **只实现协议，不绑定厂商。** 与「把某个 agent 焊死在一个扩展里」不同，任何说 ACP 的 agent 都能接进来：新增一个 agent 通常只需要在设置里加一条 `vac.agents` 配置。
 
-> 项目状态：v1.22.3，早期阶段，接口与设置项仍可能变动。尚未上架 VS Code Marketplace，目前请从 [Releases](https://github.com/zouv/vscode-acp-client/releases) 安装 VSIX。
+> 项目状态：v1.23.0，早期阶段，接口与设置项仍可能变动。已上架 VS Code Marketplace（扩展 ID `zouv.vscode-agent-client`），也可从 [Releases](https://github.com/zouv/vscode-acp-client/releases) 安装 VSIX。
 
 ## 目录
 
@@ -73,13 +73,13 @@ VAC 是一个 [ACP（Agent Client Protocol）](https://agentclientprotocol.com/)
 
 ### 从 VSIX 安装（当前推荐）
 
-到 [Releases](https://github.com/zouv/vscode-acp-client/releases) 下载最新的 `vscode-acp-client-<version>.vsix`，然后：
+到 [Releases](https://github.com/zouv/vscode-acp-client/releases) 下载最新的 `vscode-agent-client-<version>.vsix`，然后：
 
 - **图形界面**：扩展面板 → 右上角 `…` → *从 VSIX 安装…* → 选中刚下载的文件；或
 - **命令行**：
 
   ```bash
-  code --install-extension vscode-acp-client-<version>.vsix
+  code --install-extension vscode-agent-client-<version>.vsix
   ```
 
 ### 从源码运行（开发）

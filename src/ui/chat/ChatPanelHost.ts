@@ -2238,6 +2238,8 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         this.post({ type: 'agentMap', sessionId, running: snapshot.running, agents: snapshot.agents }, surface.key);
       }
     }
+    // [CUSTOM- 子 agent 的运行状态也参与会话 running；状态变化后摘要要重算并推给标签栏。
+    this.refreshSessions();
   }
 
   /**
@@ -3547,9 +3549,11 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     }
   }
 
-  /** [CUSTOM- "running" for the summary: a turn in flight OR background work. */
+  /** [CUSTOM- "running" for the summary: a turn in flight OR background work (task / sub-agent). */
   private isSessionRunning(sessionId: string): boolean {
-    return this.sessionManager.isTurnInFlight(sessionId) || this.backgroundTasks.has(sessionId);
+    return this.sessionManager.isTurnInFlight(sessionId)
+      || this.backgroundTasks.has(sessionId)
+      || this.agentMaps.runningCount(sessionId) > 0;
   }
 
   /**
@@ -6332,7 +6336,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     const agentConnected = this.panelAgentConnected();
     const agentLabel = this.agentLabelOf(this.panelAgent());
     const signature = `conn:${agentConnected ? 1 : 0}\nlabel:${agentLabel ?? ''}\n` + sessions
-      .map(s => `${s.sessionId}|${s.agentName}|${s.agentKind ?? ''}|${s.title ?? ''}|${s.loading ? 1 : 0}|${s.running ? 1 : 0}|${s.unread ? 1 : 0}|${s.waiting ? 1 : 0}`)
+      .map(s => `${s.sessionId}|${s.agentName}|${s.agentKind ?? ''}|${s.title ?? ''}|${s.loading ? 1 : 0}|${s.running ? 1 : 0}|${s.subagentsRunning ?? 0}|${s.unread ? 1 : 0}|${s.waiting ? 1 : 0}`)
       .join('\n');
     if (signature !== this.lastSessionsSignature) {
       this.lastSessionsSignature = signature;
@@ -6404,6 +6408,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       // [CUSTOM- A turn in flight OR background work still reporting (see
       // noteBackgroundTask) — the composer's Send/Stop follows this.
       running: this.isSessionRunning(session.sessionId),
+      subagentsRunning: this.agentMaps.runningCount(session.sessionId),
       // [CUSTOM- Drives the tab-strip "attention" dot. NOTE:
       // refreshSessions()'s signature string must include it too, or the strip
       // would never be told this changed (022's signature de-dup trap).

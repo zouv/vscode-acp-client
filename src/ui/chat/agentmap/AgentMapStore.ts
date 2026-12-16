@@ -179,6 +179,17 @@ export class AgentMapStore {
     return this.byParent.get(parentSessionId)?.size ?? 0;
   }
 
+  /** Running + requires_action count without cloning the tree (session-level activity). */
+  runningCount(parentSessionId: string): number {
+    const bucket = this.byParent.get(parentSessionId);
+    if (!bucket) { return 0; }
+    let running = 0;
+    for (const node of bucket.values()) {
+      if (isRunning(node.state)) { running++; }
+    }
+    return running;
+  }
+
   /**
    * [CUSTOM- 子 agent 的累计成本（USD）。上下文 Tip 的「子 agent」一行用它；
    * 扁平表遍历、不建快照 —— meta 推送频率高，克隆整棵树太贵。

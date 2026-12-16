@@ -255,6 +255,9 @@ export const agentMapClient = `
     if (btn) {
       btn.addEventListener('click', function (event) {
         if (event && event.preventDefault) { event.preventDefault(); }
+        // [CUSTOM- openPanel 会重建按钮子节点（图标 + 标签），点击命中子节点时 target 会被摘离
+        // DOM，冒泡到 document 后 btn.contains(target) 变 false 反而立刻关闭面板。
+        if (event && event.stopPropagation) { event.stopPropagation(); }
         togglePanel();
       });
     }
