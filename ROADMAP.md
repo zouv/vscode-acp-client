@@ -1,4 +1,4 @@
-# 开发路线图 / Roadmap · vscode-acp-client
+# 开发路线图 / Roadmap · vscode-agent-client
 
 > **这是什么**：本项目**总体开发计划**的单一事实源——要做什么、做到哪了、还剩什么。
 >

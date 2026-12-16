@@ -174,7 +174,7 @@ try {
   if (configDir) { process.env.CLAUDE_CONFIG_DIR = resolve(configDir); }
   const init = await connection.initialize({
     protocolVersion: PROTOCOL_VERSION,
-    clientInfo: { name: 'vscode-acp-client', version: 'probe' },
+    clientInfo: { name: 'vscode-agent-client', version: 'probe' },
     clientCapabilities: {
       fs: { readTextFile: true, writeTextFile: true },
       terminal: true,

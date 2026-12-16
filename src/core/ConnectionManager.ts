@@ -106,7 +106,7 @@ export class ConnectionManager {
       const timeoutMs = this.options.initializeTimeoutMs ?? (Number.isFinite(configured) ? Math.max(1_000, Math.min(300_000, configured)) : 60_000);
       const initResponse = await withDeadline(() => connection.initialize({
         protocolVersion: PROTOCOL_VERSION,
-        clientInfo: { name: 'vscode-acp-client', version: readPackageVersion() || '0.0.0' },
+        clientInfo: { name: 'vscode-agent-client', version: readPackageVersion() || '0.0.0' },
         clientCapabilities: {
           fs: { readTextFile: true, writeTextFile: true },
           terminal: true,

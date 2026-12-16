@@ -170,7 +170,7 @@ async function main() {
 
   const init = await connection.initialize({
     protocolVersion: PROTOCOL_VERSION,
-    clientInfo: { name: 'vscode-acp-client', version: 'capture-script' },
+    clientInfo: { name: 'vscode-agent-client', version: 'capture-script' },
     clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: true },
   });
   process.stderr.write(`capture: agent=${init.agentInfo?.name} ${init.agentInfo?.version}\n`);

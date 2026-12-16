@@ -59,7 +59,7 @@ try {
   const started = Date.now();
   const init = await connection.initialize({
     protocolVersion: PROTOCOL_VERSION,
-    clientInfo: { name: 'vscode-acp-client-probe', version: '0.0.0' },
+    clientInfo: { name: 'vscode-agent-client-probe', version: '0.0.0' },
     clientCapabilities: {
       fs: { readTextFile: true, writeTextFile: true },
       terminal: true,

@@ -1,6 +1,6 @@
 # 更新日志 / Changelog
 
-本文件记录 **vscode-acp-client** 的版本重要进度（里程碑）。
+本文件记录 **vscode-agent-client** 的版本重要进度（里程碑）。
 格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
 > **维护约定（给 AI / 人）**：

@@ -1,6 +1,6 @@
-# Agent 指南 · vscode-acp-client
+# Agent 指南 · vscode-agent-client
 
-> 本文件给在 **vscode-acp-client 内**工作的 AI 代理：定「怎么干、先读哪、改完要更新哪」。
+> 本文件给在 **vscode-agent-client 内**工作的 AI 代理：定「怎么干、先读哪、改完要更新哪」。
 > 每次开工**先读本文件**。
 
 ---

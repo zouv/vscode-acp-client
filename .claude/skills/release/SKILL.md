@@ -13,6 +13,7 @@ description: 一键发布当前仓库：读取仓库自己的发布约定，更�
 
 ## 0. 前置检查与仓库画像（失败即停）
 
+0. 确定**项目名** `PROJECT_NAME` 并全程统一使用：以仓库权威元数据为准（VS Code 扩展取 `package.json` 的 `name`，其它类型取主清单的包名），**不要**用本地目录名、历史项目名或猜测的名字。提交信息、GitHub Release 标题等均用 `$PROJECT_NAME`。
 1. 位于项目根、分支为 `main`：
    ```bash
    git rev-parse --show-toplevel
@@ -71,14 +72,14 @@ description: 一键发布当前仓库：读取仓库自己的发布约定，更�
    git diff --cached --stat
    ```
    浏览 staged 内容，确认无凭据、个人路径、用户数据、日志、二进制产物。
-3. 按仓库约定提交（标题用 `变更：发布 <项目> $VERSION` 或仓库已有前缀；按当前会话要求附署名）：
+3. 按仓库约定提交（标题用 `变更：发布 $PROJECT_NAME $VERSION` 或仓库已有前缀；按当前会话要求附署名）：
    ```bash
-   git commit -m "变更：发布 <项目> $VERSION" \
+   git commit -m "变更：发布 $PROJECT_NAME $VERSION" \
               -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
    ```
 4. 创建并推送标签，再推送 main：
    ```bash
-   git tag -a "v$VERSION" -m "<项目> $VERSION"
+   git tag -a "v$VERSION" -m "$PROJECT_NAME $VERSION"
    git push origin main
    git push origin "v$VERSION"
    ```
@@ -90,12 +91,12 @@ description: 一键发布当前仓库：读取仓库自己的发布约定，更�
 2. 如果 `gh release view "v$VERSION"` 已存在：
    ```bash
    gh release upload "v$VERSION" <assets...> --clobber
-   gh release edit "v$VERSION" --title "<项目> $VERSION" --notes-file .runtime/release-notes.md
+   gh release edit "v$VERSION" --title "$PROJECT_NAME $VERSION" --notes-file .runtime/release-notes.md
    ```
    否则：
    ```bash
    gh release create "v$VERSION" <assets...> \
-     --title "<项目> $VERSION" --notes-file .runtime/release-notes.md
+     --title "$PROJECT_NAME $VERSION" --notes-file .runtime/release-notes.md
    ```
 3. `gh release view "v$VERSION" --json tagName,url,assets` 核验资产名、大小与标题。上传失败时保留已推送提交和标签，报告可重试命令，不回滚、不强推。
 

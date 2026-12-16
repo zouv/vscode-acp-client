@@ -177,7 +177,7 @@ async function main() {
 
   const init = await connection.initialize({
     protocolVersion: PROTOCOL_VERSION,
-    clientInfo: { name: 'vscode-acp-client', version: 'cwd-probe' },
+    clientInfo: { name: 'vscode-agent-client', version: 'cwd-probe' },
     clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: true },
   });
 
