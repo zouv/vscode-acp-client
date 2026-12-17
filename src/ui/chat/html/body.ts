@@ -300,7 +300,10 @@ export function body(surface: SurfaceKey = 'view', mermaidSrc = ''): string {
           </div>
           <div id="agentMapSubtitle" class="agent-map-sub"></div>
           <div id="agentMapList" class="agent-map-list"></div>
+          <div id="agentMapSplitter" class="agent-map-splitter" title="Drag to resize details"></div>
           <div id="agentMapDetail" class="agent-map-detail" hidden></div>
+          <div id="agentMapResizeX" class="agent-map-resize-x" title="Drag to resize width"></div>
+          <div id="agentMapResizeY" class="agent-map-resize-y" title="Drag to resize height"></div>
         </div>
         <!-- [CUSTOM- 上下文用量 Tip（2026-11-12）：点圆环 #contextMeter 打开。
              与 #agentMapPanel 同一位置家族（贴输入卡上方），内容全部由 JS 生成；

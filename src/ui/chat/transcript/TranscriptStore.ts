@@ -592,18 +592,31 @@ export class TranscriptStore {
   private trimOverflow(t: SessionTranscript, sessionId: string): void {
     let over = t.entries.length - MAX_ENTRIES_PER_SESSION;
     if (over <= 0) { return; }
+    // [CUSTOM- A pending permission/form record is the only place the user can answer
+    // it. Evicting it while the agent is still blocked leaves the prompt with no UI
+    // anywhere (the long sub-agent session bug: 500-entry overflow dropped it).
+    const isPendingPrompt = (entry: TranscriptEntry): boolean =>
+      (entry.kind === 'permission' && entry.permission?.status === 'pending')
+      || (entry.kind === 'elicitation' && entry.elicitation?.status === 'pending');
     const removed: TranscriptEntry[] = [];
     const kept: TranscriptEntry[] = [];
     for (const entry of t.entries) {
-      if (over > 0 && entry.kind !== 'user' && entry.kind !== 'assistant') {
+      if (over > 0 && entry.kind !== 'user' && entry.kind !== 'assistant' && !isPendingPrompt(entry)) {
         removed.push(entry);
         over -= 1;
         continue;
       }
       kept.push(entry);
     }
-    // Only messages left and still over: drop the oldest ones (front).
-    if (over > 0) { removed.push(...kept.splice(0, over)); }
+    // Only messages/pending prompts left and still over: drop the oldest messages
+    // (never a pending prompt).
+    if (over > 0) {
+      for (let i = 0; i < kept.length && over > 0;) {
+        if (isPendingPrompt(kept[i])) { i++; continue; }
+        removed.push(kept.splice(i, 1)[0]);
+        over -= 1;
+      }
+    }
     t.entries = kept;
     for (const gone of removed) {
       if (gone.kind === 'assistant' || gone.kind === 'thought') { t.open.delete(gone); }

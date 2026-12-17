@@ -33,6 +33,10 @@ export const transcriptViewClient = `
   var messagesEl = null;
   // Weak keys do not retain evicted DOM nodes or session histories.
   var renderedProseHtml = new WeakMap();
+  // [CUSTOM- Settled, collapsed thought bodies are built only when the reader opens them.
+  // A long session's old reasoning blocks were otherwise re-parsed and inserted into the
+  // DOM on every hydrate, even though they stay folded behind <details>.
+  var lazyThoughts = new WeakMap();
   var streamFrames = {};
   var streamDom = new WeakMap();
   var streamTimer = null;
@@ -266,6 +270,7 @@ export const transcriptViewClient = `
         var det = node.querySelector ? node.querySelector('details.thought') : null;
         if (det) { det.open = true; }
       }
+      materializeThoughtNode(node);
       markAutoExpanded(node);
     }
     if (kind === 'tool' && wantsKind('tool')) { expandToolCard(node); }
@@ -287,6 +292,7 @@ export const transcriptViewClient = `
     var body = node.querySelector('.tool-body');
     var head = node.querySelector('.tool-head');
     if (body && body.hidden) {
+      if (NS.toolCallView && NS.toolCallView.materialize) { NS.toolCallView.materialize(body); }
       body.hidden = false;
       if (head) { head.setAttribute('aria-expanded', 'true'); }
       var caret = head && head.querySelector ? head.querySelector('.tool-caret') : null;
@@ -427,12 +433,32 @@ export const transcriptViewClient = `
     }
     if (entry.kind === 'assistant' || (entry.kind === 'thought' && entry.streaming)) { asked[entry.id] = text; pending[entry.id] = text; scheduleMarkdown(); return; }
     // [CUSTOM- A thought renders markdown through the same round-trip,
-    // but only once it has SETTLED: html for a block that is still streaming would
-    // freeze a prefix of the text while the stream keeps appending. A settled
-    // thought collapses immediately anyway, so the reader sees the rendered form
-    // rather than a flicker. markPending runs for every placed record, so this also
-    // covers records hydrated from a snapshot (replay / session switch).
-    if (entry.kind === 'thought' && entry.streaming === false) { asked[entry.id] = text; pending[entry.id] = text; scheduleMarkdown(); }
+    // but only once it has SETTLED and the reader opens it. A collapsed thought is
+    // invisible; building/rendering it eagerly was a large long-session cost.
+    if (entry.kind === 'thought' && entry.streaming === false) {
+      var node = nodes[entry.id];
+      var body = node && node.querySelector ? node.querySelector('.thought-body') : null;
+      if (body && lazyThoughts.has(body)) { return; }
+      asked[entry.id] = text; pending[entry.id] = text; scheduleMarkdown();
+    }
+  }
+
+  /** Build a settled thought body on first expand and ask for markdown when needed. */
+  function materializeThoughtBody(body) {
+    if (!body) { return false; }
+    var entryId = lazyThoughts.get(body);
+    if (!entryId) { return false; }
+    var entry = objects[entryId];
+    if (!entry) { lazyThoughts.delete(body); return false; }
+    lazyThoughts.delete(body);
+    applyThoughtBody(body, entry);
+    markPending(entry);
+    return true;
+  }
+
+  function materializeThoughtNode(node) {
+    var body = node && node.querySelector ? node.querySelector('.thought-body') : null;
+    return materializeThoughtBody(body);
   }
 
   function flushPending() {
@@ -577,7 +603,14 @@ export const transcriptViewClient = `
     }
     details.appendChild(summary);
     var body = NS.dom.el('div', 'thought-body');
-    applyThoughtBody(body, entry);
+    if (entry.streaming) {
+      applyThoughtBody(body, entry);
+    } else {
+      lazyThoughts.set(body, entry.id);
+    }
+    details.addEventListener('toggle', function () {
+      if (details.open) { materializeThoughtBody(body); }
+    });
     details.appendChild(body);
     return details;
   }
@@ -1371,7 +1404,7 @@ export const transcriptViewClient = `
   function place(entry, toolView) {
     var node;
     if (entry.kind === 'tool') {
-      node = NS.toolCallView.render(toolView || placeholderToolView(entry), entry.id);
+      node = NS.toolCallView.render(toolView || placeholderToolView(entry), entry.id, { lazy: true });
     } else {
       node = build(entry);
     }
@@ -1489,7 +1522,7 @@ export const transcriptViewClient = `
           // view model was available). updateTool can only patch
           // .tool-status/.tool-title/.tool-body, so it can NEVER repair a shell
           // -- which is why a shell used to be permanent. Rebuild instead.
-          var rebuilt = NS.toolCallView.render(toolView, entry.id);
+          var rebuilt = NS.toolCallView.render(toolView, entry.id, { lazy: true });
           objects[entry.id].toolView = toolView;
           syncNodeMetadata(rebuilt, objects[entry.id]);
           existing.parentNode.replaceChild(rebuilt, existing);
@@ -1573,12 +1606,24 @@ export const transcriptViewClient = `
       trackMarkdown(entryId, entry, changes);
     } else if (entry.kind === 'thought') {
       var body = node.querySelector('.thought-body');
-      if (body) { applyThoughtBody(body, entry); }
-      // [CUSTOM- Shared with the assistant branch: without it, the
-      // finalize revise would re-render the raw text over the markdown that had
-      // just arrived - the block would visibly revert to literal backticks at the
-      // exact moment it settles.
-      trackMarkdown(entryId, entry, changes);
+      var lazyThought = !!(body && lazyThoughts.has(body));
+      var collapseThought = wasStreaming && entry.streaming === false && !wantsKind('thought');
+      if (body && lazyThought && entry.streaming) {
+        materializeThoughtBody(body);
+        lazyThought = false;
+      }
+      if (body && !lazyThought && !collapseThought) {
+        applyThoughtBody(body, entry);
+        // [CUSTOM- Shared with the assistant branch: without it, the
+        // finalize revise would re-render the raw text over the markdown that had
+        // just arrived - the block would visibly revert to literal backticks at the
+        // exact moment it settles.
+        trackMarkdown(entryId, entry, changes);
+      } else if (lazyThought || collapseThought) {
+        delete pending[entryId];
+        delete asked[entryId];
+        delete inFlight[entryId];
+      }
       var summary = node.querySelector('summary');
       if (summary && entry.streaming === false) {
         // [CUSTOM- Replace only the label, keep the decorations: this
@@ -1604,7 +1649,14 @@ export const transcriptViewClient = `
         // way. The node itself IS the <details> element, so set .open on it.
         // [CUSTOM- 但用户开了「新输出自动展开」并勾了推理块时，这条折叠**不生效** ——
         // 那正是他要的相反语义（2026-10-21）。
-        if (!wantsKind('thought')) { node.open = false; }
+        if (!wantsKind('thought') && wasStreaming) { node.open = false; }
+        if (body && collapseThought && !lazyThought) {
+          streamDom.delete(body);
+          renderedProseHtml.delete(body);
+          delete tails[entryId];
+          NS.dom.clear(body);
+          lazyThoughts.set(body, entryId);
+        }
       }
     } else if (entry.kind === 'plan') {
       var rebuilt = buildPlan(entry);

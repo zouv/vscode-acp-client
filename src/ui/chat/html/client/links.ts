@@ -110,6 +110,9 @@ export const linksClient = `
     }
     if (!body) { return; }
     body.hidden = !body.hidden;
+    if (!body.hidden && NS.toolCallView && NS.toolCallView.materialize) {
+      NS.toolCallView.materialize(body);
+    }
     // [CUSTOM- The header is a <button> now, so the expanded state
     // is worth announcing. (Enter/Space activate it natively — a button's
     // activation dispatches a click, which is what this delegated handler sees,

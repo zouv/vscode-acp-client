@@ -114,6 +114,23 @@ scrollTop 会在长会话切回时漂到其它记录。恢复阶段最多六帧�
 新会话恢复用 epoch 取消旧帧；大纲跳转/贴底/Tail 与真实用户滚动均能接管，布局引起的 scroll 不取消恢复。
 实测 Chromium 151 与兼容性探针 Chrome 110：1000 条记录，窄屏连续三次切换后同一记录偏移不变。
 
+## 折叠正文懒构建（2026-12-17）
+
+长会话（数百条工具卡 / 思考块）在 hydrate、滚动与流式更新时仍会为**折叠态**构造全部正文 DOM 并排队
+markdown 往返，`markdown-apply` 长任务与 `hydrate` 变慢即来自这里。现在：
+
+- **工具卡**：`transcriptView.place` / 空壳重建传 `toolCallView.render(..., { lazy: true })`；折叠卡只建卡头，
+  `.tool-body` 通过 `lazyBodies` WeakMap 推迟到 `toolCallView.materialize(body)`（`links.toggleBody` 展开、
+  `transcriptView.expandToolCard` 自动展开时调用）。折叠期间 `update()` 只更新延迟记录里的 tool 并跳过
+  `bodySignature` / `fillToolBody` / markdown 队列；展开时首次构建并补写 `data-body-sig/layout`。
+  详情栏副本仍用非 lazy 的 `render`（打开即渲染）。
+- **思考块**：`buildThought` 对已收尾（`streaming:false`）的 `<details>` 只挂空的 `.thought-body` 并记录在
+  `lazyThoughts`；展开（`toggle`）或自动展开时 `materializeThoughtBody` 才 `applyThoughtBody` 并发起一次
+  markdown 请求。流式思考定稿并自动折叠时清空其正文 DOM（释放长文本 markdown）并转回 lazy；`markPending`
+  与 `patch` 对 lazy 思考不排队/不重建，待打开再渲染。
+- 回归：`chat-client.test.ts` 的 thought markdown round-trip / markdown asks / details pane 套件；工具卡与思考
+  的既有展开、自动展开、流式更新用例保持通过。
+
 ## 回归入口与验收边界
 
 - `MarkdownStream.spec.ts`：逐字符对照完整渲染（列表、围栏、表格、引用、HTML、CRLF 等，按增量帧在接收端拼接），长稳定前缀仅 lex 短尾块，只发新块、generation 失配回全量，替换/引用定义回退与 LRU 释放。

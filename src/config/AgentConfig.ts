@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 
 import { migrateAgents } from '../agents/AgentMigration';
 import { inferAgentKind, resolveDefaultAgent, type AgentKind } from '../agents/AgentProfile';
-import { providerApplies, providerLaunchEnv } from '../agents/ProviderRouting';
+import { providerApplies, codexExtraModelsEnv, providerLaunchEnv } from '../agents/ProviderRouting';
 import { log } from '../utils/Logger';
 import { readCustomModels, readModelProviders, type CustomModel } from './CustomModels';
 import { providerAgentName, resolveApiKey, splitProviderAgent, type ModelProvider } from './ModelProviders';
@@ -28,9 +28,13 @@ export function getAgentConfigs(): Record<string, AgentConfigEntry> {
  */
 export function getAgentConfig(name: string): AgentConfigEntry | undefined {
   const configs = getAgentConfigs();
-  if (configs[name]) { return configs[name]; }
-  const route = providerRoute(name, configs);
-  return route?.config;
+  const config = configs[name] ?? providerRoute(name, configs)?.config;
+  if (!config) { return undefined; }
+  const { base } = splitProviderAgent(name, candidate => !!configs[candidate]);
+  if (inferAgentKind(base, configs[base]) !== 'codex') { return config; }
+  const extra = codexExtraModelsEnv(agentCustomModels(name).map(model => model.modelId));
+  if (Object.keys(extra).length === 0) { return config; }
+  return { ...config, env: { ...(config.env ?? {}), ...extra } };
 }
 
 export function getAgentKind(name: string): AgentKind {

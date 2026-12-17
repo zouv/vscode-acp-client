@@ -12,6 +12,7 @@ import type { AgentKind } from './AgentProfile';
 /** Placeholder token: Claude Code skips its own login check when one is set (the fork does the same). */
 const CLAUDE_TOKEN_PLACEHOLDER = ' ';
 export const CODEX_PROVIDER_KEY_ENV = 'VAC_PROVIDER_API_KEY';
+export const CODEX_EXTRA_MODELS_ENV = 'CODEX_ACP_EXTRA_MODELS';
 const CODEX_HEADER_ENV_PREFIX = 'VAC_PROVIDER_HEADER_';
 
 export function providerApiFor(kind: AgentKind): ModelProvider['apiType'] | null {
@@ -106,6 +107,20 @@ export function codexProviderEnv(
 }
 
 /** Env added to the derived connection's process; `null` when the agent kind cannot be routed. */
+/** Client-supplied model ids for the adapter's model catalog, in the same shape as `_meta.extraModels`. */
+export function codexExtraModelsEnv(modelIds: readonly string[]): Record<string, string> {
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of modelIds) {
+    const id = String(raw ?? '').trim();
+    if (!id || id.includes('[') || id.includes(']') || seen.has(id)) { continue; }
+    seen.add(id);
+    ids.push(id);
+    if (ids.length >= 64) { break; }
+  }
+  return ids.length > 0 ? { [CODEX_EXTRA_MODELS_ENV]: JSON.stringify(ids) } : {};
+}
+
 export function providerLaunchEnv(
   kind: AgentKind,
   provider: ModelProvider,

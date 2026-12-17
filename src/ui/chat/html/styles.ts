@@ -3208,21 +3208,39 @@ export function styles(): string {
   }
   .agent-map-panel {
     position: absolute; bottom: 100%; left: 0; right: 0; z-index: 31;
-    display: flex; flex-direction: column; max-height: 360px;
+    display: flex; flex-direction: column;
+    height: min(440px, 65vh); min-height: 180px; min-width: 260px; max-width: 100%;
     margin-bottom: 4px;
     background: var(--vscode-editorSuggestWidget-background, var(--vscode-dropdown-background));
     border: 1px solid var(--vscode-editorSuggestWidget-border, var(--vscode-dropdown-border));
     border-radius: 4px; box-shadow: 0 2px 8px var(--vscode-widget-shadow, rgba(0,0,0,0.3));
   }
-  .agent-map-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px 0; }
+  body.agent-map-resizing { user-select: none; cursor: default; }
+  .agent-map-resize-x, .agent-map-resize-y {
+    position: absolute; z-index: 3; touch-action: none;
+  }
+  .agent-map-resize-x { top: 0; right: 0; bottom: 0; width: 7px; cursor: ew-resize; }
+  .agent-map-resize-y { top: 0; left: 0; right: 0; height: 7px; cursor: ns-resize; }
+  .agent-map-resize-x:hover, .agent-map-resize-y:hover { background: color-mix(in srgb, var(--vscode-focusBorder, #007acc) 35%, transparent); }
+  .agent-map-head { display: flex; align-items: center; gap: 8px; padding: 6px 10px 0; flex: none; }
   .agent-map-title { flex: 1 1 auto; font-weight: 600; }
   .agent-map-close {
     background: transparent; color: var(--vscode-descriptionForeground);
     border: 0; cursor: pointer; font-size: 1.1em; line-height: 1; padding: 0 4px;
   }
   .agent-map-close:hover { color: var(--vscode-foreground); }
-  .agent-map-sub { padding: 0 10px 6px; color: var(--vscode-descriptionForeground); font-size: 0.88em; }
-  .agent-map-list { overflow-y: auto; padding: 0 0 4px; min-height: 0; }
+  .agent-map-sub { padding: 0 10px 6px; color: var(--vscode-descriptionForeground); font-size: 0.88em; flex: none; }
+  .agent-map-list { flex: 1 1 auto; overflow-y: auto; padding: 0 0 4px; min-height: 48px; }
+  .agent-map-splitter {
+    flex: none; height: 7px; position: relative; cursor: row-resize; touch-action: none;
+    border-top: 1px solid var(--vscode-panel-border);
+  }
+  .agent-map-splitter::after {
+    content: ''; position: absolute; left: 50%; top: 2px; width: 28px; height: 2px;
+    transform: translateX(-50%); border-radius: 1px;
+    background: var(--vscode-descriptionForeground); opacity: .45;
+  }
+  .agent-map-splitter:hover::after { opacity: .9; }
   .agent-map-row {
     display: flex; align-items: center; gap: 8px; cursor: pointer;
     padding: 3px 10px; font-size: 0.92em;
@@ -3245,8 +3263,10 @@ export function styles(): string {
   }
   .agent-map-tokens { min-width: 58px; text-align: right; }
   .agent-map-detail {
-    border-top: 1px solid var(--vscode-panel-border);
-    padding: 6px 10px; max-height: 180px; overflow-y: auto;
+    flex: 0 0 auto;
+    height: 170px; min-height: 48px; overflow-y: auto;
+    border-top: 0;
+    padding: 6px 10px; box-sizing: border-box;
   }
   .agent-map-field { display: flex; gap: 8px; padding: 1px 0; font-size: 0.9em; }
   .agent-map-field-label { flex: 0 0 84px; color: var(--vscode-descriptionForeground); }

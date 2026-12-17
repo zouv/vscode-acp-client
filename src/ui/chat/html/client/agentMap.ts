@@ -12,12 +12,21 @@ export const agentMapClient = `
   var subtitle = null;
   var list = null;
   var detail = null;
+  var splitter = null;
+  var resizeX = null;
+  var resizeY = null;
   var focusId = null;
   var snapshot = null;
   var open = false;
   var selectedId = null;
   var elapsedCells = [];
   var tickTimer = null;
+  var layoutBySession = {};
+  var rowsById = {};
+  var MIN_WIDTH = 260;
+  var MIN_HEIGHT = 180;
+  var MIN_DETAIL = 48;
+  var RESERVED_LIST = 96;
 
   function countOf(nodes) {
     var total = 0;
@@ -137,6 +146,7 @@ export const agentMapClient = `
     if (!detail) { return; }
     NS.dom.clear(detail);
     var node = snapshot && selectedId ? findNode(snapshot.agents || [], selectedId) : null;
+    if (splitter) { splitter.hidden = !node; }
     if (!node) { detail.hidden = true; return; }
     detail.hidden = false;
     detail.appendChild(field('State', stateLabel(node.state)));
@@ -159,23 +169,44 @@ export const agentMapClient = `
     }
   }
 
+  function rowNode(node, depth) {
+    var row = rowsById[node.agentId];
+    if (!row) {
+      row = NS.dom.el('div', 'agent-map-row');
+      row.setAttribute('data-agent-id', node.agentId);
+      var dot = NS.dom.el('span', 'agent-map-dot');
+      var name = NS.dom.el('span', 'agent-map-name');
+      var time = NS.dom.el('span', 'agent-map-time');
+      var tokens = NS.dom.el('span', 'agent-map-tokens');
+      row.appendChild(dot);
+      row.appendChild(name);
+      row.appendChild(time);
+      row.appendChild(tokens);
+      row._name = name;
+      row._time = time;
+      row._tokens = tokens;
+      rowsById[node.agentId] = row;
+    }
+    var cls = 'agent-map-row state-' + node.state + (node.agentId === selectedId ? ' selected' : '');
+    if (row.className !== cls) { row.className = cls; }
+    row.style.paddingLeft = depth > 0 ? (depth * 14) + 'px' : '';
+    var label = displayName(node);
+    if (row._name.textContent !== label) { row._name.textContent = label; }
+    var timeText = elapsedText(node);
+    if (row._time.textContent !== timeText) { row._time.textContent = timeText; }
+    var tokenLabel = tokenText(node);
+    if (row._tokens.textContent !== tokenLabel) { row._tokens.textContent = tokenLabel; }
+    // [CUSTOM- 只有 running 的 elapsed 会变：历史行不参与 1s 重写。
+    if (isRunning(node.state) && typeof node.startedAt === 'number') {
+      elapsedCells.push({ node: node, el: row._time });
+    }
+    return row;
+  }
+
   function appendRows(nodes, depth, out) {
     for (var i = 0; i < nodes.length; i++) {
       var node = nodes[i];
-      var row = NS.dom.el('div', 'agent-map-row state-' + node.state
-        + (node.agentId === selectedId ? ' selected' : ''));
-      row.setAttribute('data-agent-id', node.agentId);
-      if (depth > 0) { row.style.paddingLeft = (depth * 14) + 'px'; }
-      row.appendChild(NS.dom.el('span', 'agent-map-dot'));
-      row.appendChild(NS.dom.el('span', 'agent-map-name', displayName(node)));
-      var time = NS.dom.el('span', 'agent-map-time', elapsedText(node));
-      row.appendChild(time);
-      row.appendChild(NS.dom.el('span', 'agent-map-tokens', tokenText(node)));
-      // [CUSTOM- 只有 running 的 elapsed 会变：历史行不参与 1s 重写。
-      if (isRunning(node.state) && typeof node.startedAt === 'number') {
-        elapsedCells.push({ node: node, el: time });
-      }
-      out.push(row);
+      out.push(rowNode(node, depth));
       appendRows(node.children || [], depth + 1, out);
     }
   }
@@ -186,13 +217,157 @@ export const agentMapClient = `
     var total = countOf(agents);
     if (total === 0) { closePanel(); return; }
     if (subtitle) { subtitle.textContent = total + ' agents · click an agent for details'; }
-    NS.dom.clear(list);
     elapsedCells = [];
     var rows = [];
     appendRows(agents, 0, rows);
-    for (var i = 0; i < rows.length; i++) { list.appendChild(rows[i]); }
+    // Reuse row nodes so a 200ms snapshot does not rebuild an 80-row list and
+    // throw away the scroll position while sub-agents are streaming.
+    for (var i = 0; i < rows.length; i++) {
+      if (list.childNodes[i] !== rows[i]) {
+        list.insertBefore(rows[i], list.childNodes[i] || null);
+      }
+    }
+    while (list.childNodes.length > rows.length) {
+      list.removeChild(list.childNodes[list.childNodes.length - 1]);
+    }
+    var live = {};
+    for (var r = 0; r < rows.length; r++) {
+      live[rows[r].getAttribute('data-agent-id')] = true;
+    }
+    for (var id in rowsById) {
+      if (Object.prototype.hasOwnProperty.call(rowsById, id) && !live[id]) { delete rowsById[id]; }
+    }
     if (selectedId && !findNode(agents, selectedId)) { selectedId = null; }
     renderDetail();
+  }
+
+  function layoutKey() { return focusId || 'default'; }
+
+  function currentLayout() {
+    var key = layoutKey();
+    if (!layoutBySession[key] || typeof layoutBySession[key] !== 'object') { layoutBySession[key] = {}; }
+    return layoutBySession[key];
+  }
+
+  function clamp(value, min, max) {
+    if (value < min) { return min; }
+    if (value > max) { return max; }
+    return value;
+  }
+
+  function parentWidth() {
+    var parent = panel && panel.parentNode;
+    return parent && parent.clientWidth ? parent.clientWidth : 0;
+  }
+
+  function maxPanelHeight() {
+    var viewport = window.innerHeight || 900;
+    return Math.max(MIN_HEIGHT, viewport - 120);
+  }
+
+  function persistLayout() {
+    if (NS.boot && NS.boot.persistUi) {
+      NS.boot.persistUi({ agentMapLayoutBySession: layoutBySession });
+    }
+  }
+
+  function applyLayout() {
+    if (!panel) { return; }
+    var stored = currentLayout();
+    if (typeof stored.width === 'number' && stored.width > 0) {
+      var maxW = parentWidth();
+      var width = maxW > 0 ? clamp(stored.width, Math.min(MIN_WIDTH, maxW), maxW) : stored.width;
+      panel.style.width = Math.round(width) + 'px';
+      panel.style.right = 'auto';
+    } else {
+      panel.style.width = '';
+      panel.style.right = '';
+    }
+    if (typeof stored.height === 'number' && stored.height > 0) {
+      panel.style.height = Math.round(clamp(stored.height, MIN_HEIGHT, maxPanelHeight())) + 'px';
+    } else {
+      panel.style.height = '';
+    }
+    if (detail) {
+      if (typeof stored.detailHeight === 'number' && stored.detailHeight > 0) {
+        detail.style.height = Math.round(clamp(stored.detailHeight, MIN_DETAIL, 900)) + 'px';
+      } else {
+        detail.style.height = '';
+      }
+    }
+  }
+
+  function beginDrag(event, onMove, onEnd) {
+    if (!event || (typeof event.button === 'number' && event.button !== 0)) { return; }
+    if (event.preventDefault) { event.preventDefault(); }
+    if (event.stopPropagation) { event.stopPropagation(); }
+    var startX = typeof event.clientX === 'number' ? event.clientX : 0;
+    var startY = typeof event.clientY === 'number' ? event.clientY : 0;
+    var startWidth = panel.offsetWidth || 0;
+    var startHeight = panel.offsetHeight || 0;
+    var startDetail = detail ? (detail.offsetHeight || 0) : 0;
+    if (document.body && document.body.classList) { document.body.classList.add('agent-map-resizing'); }
+    function move(e) {
+      if (!e) { return; }
+      var dx = (typeof e.clientX === 'number' ? e.clientX : startX) - startX;
+      var dy = (typeof e.clientY === 'number' ? e.clientY : startY) - startY;
+      onMove(dx, dy, { startWidth: startWidth, startHeight: startHeight, startDetail: startDetail });
+      if (e.preventDefault) { e.preventDefault(); }
+    }
+    function up() {
+      document.removeEventListener('pointermove', move, true);
+      document.removeEventListener('pointerup', up, true);
+      document.removeEventListener('pointercancel', up, true);
+      if (document.body && document.body.classList) { document.body.classList.remove('agent-map-resizing'); }
+      if (onEnd) { onEnd(); }
+      persistLayout();
+    }
+    document.addEventListener('pointermove', move, true);
+    document.addEventListener('pointerup', up, true);
+    document.addEventListener('pointercancel', up, true);
+  }
+
+  function initResizeHandles() {
+    if (splitter) {
+      splitter.addEventListener('pointerdown', function (event) {
+        if (!detail || detail.hidden) { return; }
+        var maxDetail = Math.max(MIN_DETAIL, (panel.offsetHeight || 0) - RESERVED_LIST);
+        beginDrag(event, function (dx, dy, start) {
+          var next = clamp(start.startDetail - dy, MIN_DETAIL, maxDetail);
+          detail.style.height = Math.round(next) + 'px';
+          currentLayout().detailHeight = Math.round(next);
+        });
+      });
+    }
+    if (resizeX) {
+      resizeX.addEventListener('pointerdown', function (event) {
+        var maxW = parentWidth() || Math.max(MIN_WIDTH, 720);
+        beginDrag(event, function (dx, dy, start) {
+          var next = clamp(start.startWidth + dx, Math.min(MIN_WIDTH, maxW), maxW);
+          panel.style.width = Math.round(next) + 'px';
+          panel.style.right = 'auto';
+          currentLayout().width = Math.round(next);
+        });
+      });
+    }
+    if (resizeY) {
+      resizeY.addEventListener('pointerdown', function (event) {
+        beginDrag(event, function (dx, dy, start) {
+          var next = clamp(start.startHeight - dy, MIN_HEIGHT, maxPanelHeight());
+          panel.style.height = Math.round(next) + 'px';
+          currentLayout().height = Math.round(next);
+          if (detail && !detail.hidden) {
+            var stored = currentLayout().detailHeight || detail.offsetHeight || 0;
+            var maxDetail = Math.max(MIN_DETAIL, next - RESERVED_LIST);
+            var clamped = clamp(stored, MIN_DETAIL, maxDetail);
+            if (clamped !== stored) {
+              detail.style.height = Math.round(clamped) + 'px';
+              currentLayout().detailHeight = Math.round(clamped);
+            }
+          }
+        });
+      });
+    }
   }
 
   function openPanel() {
@@ -201,6 +376,7 @@ export const agentMapClient = `
     if (total === 0) { return; }
     open = true;
     panel.hidden = false;
+    applyLayout();
     renderBadge();
     renderPanel();
     startTick();
@@ -222,7 +398,10 @@ export const agentMapClient = `
     focusId = sessionId || null;
     snapshot = null;
     selectedId = null;
+    rowsById = {};
+    if (list) { NS.dom.clear(list); }
     closePanel();
+    applyLayout();
     renderBadge();
     if (focusId) { NS.bridge.post({ type: 'requestAgentMap', sessionId: focusId }); }
   }
@@ -252,6 +431,22 @@ export const agentMapClient = `
     subtitle = NS.dom.qs('agentMapSubtitle');
     list = NS.dom.qs('agentMapList');
     detail = NS.dom.qs('agentMapDetail');
+    splitter = NS.dom.qs('agentMapSplitter');
+    resizeX = NS.dom.qs('agentMapResizeX');
+    resizeY = NS.dom.qs('agentMapResizeY');
+    if (NS.boot && NS.boot.recallUi) {
+      var ui = NS.boot.recallUi();
+      var saved = ui && ui.agentMapLayoutBySession;
+      if (saved && typeof saved === 'object') {
+        for (var key in saved) {
+          if (Object.prototype.hasOwnProperty.call(saved, key) && saved[key] && typeof saved[key] === 'object') {
+            layoutBySession[key] = saved[key];
+          }
+        }
+      }
+    }
+    if (splitter) { splitter.hidden = true; }
+    initResizeHandles();
     if (btn) {
       btn.addEventListener('click', function (event) {
         if (event && event.preventDefault) { event.preventDefault(); }

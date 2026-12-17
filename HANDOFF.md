@@ -6,10 +6,10 @@
 
 ## 状态快照
 
-- **最近更新**：2026-12-16
-- **整体状态**：**v1.23.1 已发布**（2026-12-16；扩展 ID `zouv.vscode-agent-client`，GitHub Release `v1.23.1`）。本版修复草稿页切到 Codex 等无快照时底栏选择器消失（旧快照导入 + 派生连接回退 + 全新环境临时会话探测）；待真机验收。
+- **最近更新**：2026-12-17
+- **整体状态**：**v1.23.2 已发布**（2026-12-17；扩展 ID `zouv.vscode-agent-client`，GitHub Release `v1.23.2`）。本版修复长会话卡顿、子代理 pending 权限、Agent map 面板、Restore 后台加载、Codex 模型目录元数据；待真机验收。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-12-16）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（492 / 52 文件）、`npm test` ✅（真实宿主 **909 passing**）、`sh check-docs.sh` ✅；真机验收待做。
+- **最后验证状态**（2026-12-17）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（494 / 52 文件）、`npm test` ✅（真实宿主 **910 passing**）、`sh check-docs.sh` ✅；真机验收待做。
 
 ## 当前任务（In Progress）
 

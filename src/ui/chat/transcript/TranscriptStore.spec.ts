@@ -112,4 +112,30 @@ describe('entry cap keeps the conversation', () => {
     expect(entries.some(e => e.id === first!.id)).toBe(false);
     expect(entries.some(e => e.kind === 'user' && e.text === 'message 499')).toBe(true);
   });
+
+  it('never evicts a pending permission or form record', () => {
+    const transcripts = store();
+    transcripts.ensureSession('parent', 'Claude Code');
+    const permission = transcripts.appendPermission('parent', {
+      promptId: 'p-1', toolCallId: 't-1', title: 'Run rm',
+      options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }], status: 'pending',
+    });
+    const form = transcripts.appendElicitation('parent', {
+      promptId: 'f-1', sessionId: 'parent', toolCallId: 't-2', message: 'Pick one',
+      fields: [], status: 'pending',
+    });
+    for (let i = 0; i < 600; i++) { transcripts.appendNotice('parent', 'info', `message ${i}`); }
+
+    const entries = transcripts.snapshot('parent')!.entries;
+    expect(entries.some(e => e.id === permission!.id)).toBe(true);
+    expect(entries.some(e => e.id === form!.id)).toBe(true);
+    expect(entries.length).toBe(500);
+    expect(entries.filter(e => e.kind === 'notice').length).toBe(498);
+
+    transcripts.appendPermission('parent', {
+      ...permission!.permission, status: 'selected', selectedOptionId: 'allow',
+    });
+    for (let i = 0; i < 10; i++) { transcripts.appendNotice('parent', 'info', `more ${i}`); }
+    expect(transcripts.snapshot('parent')!.entries.some(e => e.id === permission!.id)).toBe(false);
+  });
 });

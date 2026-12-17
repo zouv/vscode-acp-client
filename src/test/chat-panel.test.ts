@@ -718,7 +718,9 @@ suite('chat panel: history picker carries the session directory', () => {
     harness.host.onMessage({
       type: 'openHistorySession', agentName: 'Claude Code', sessionId: '', trackRestore: true,
     }, 'view');
-    await Promise.resolve();
+    for (let i = 0; i < 100 && !harness.surface.sent.some(m => m.type === 'restoreFinished'); i++) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
     assert.deepStrictEqual(harness.surface.sent.filter(m => m.type === 'restoreFinished'), [
       { type: 'restoreFinished', sessionId: '', ok: false },
     ]);
@@ -6586,13 +6588,13 @@ suite('chat panel: session restore ()', () => {
       'the queued write must not resurrect the dismissed snapshot');
   });
 
-  test('startRestore loads the session that was focused, and leaves the rest lazy', async () => {
+  test('startRestore loads the focused session first, then initializes the rest in the background', async () => {
     class RecordingOpen extends SessionManager {
-      readonly opened: string[] = [];
+      readonly opened: Array<{ sessionId: string; focus: boolean }> = [];
       override async openExistingSession(
-        _agentName: string, sessionId: string, _opts: { cwd?: string; title?: string } = {},
+        _agentName: string, sessionId: string, opts: { cwd?: string; title?: string; focus?: boolean } = {},
       ): Promise<'live' | 'load' | 'resume'> {
-        this.opened.push(sessionId);
+        this.opened.push({ sessionId, focus: opts.focus !== false });
         return 'load';
       }
     }
@@ -6611,8 +6613,11 @@ suite('chat panel: session restore ()', () => {
     }, new StubPrefs(), {}, memento);
 
     harness.host.onMessage({ type: 'startRestore' });
-    await waitFor(() => manager.opened.length === 1, 'the focused session to load');
-    assert.deepStrictEqual(manager.opened, ['b'], '只把那一条真加载（其余点开才加载）');
+    await waitFor(() => manager.opened.length === 2, 'both sessions to load');
+    assert.deepStrictEqual(manager.opened, [
+      { sessionId: 'b', focus: true },
+      { sessionId: 'a', focus: false },
+    ], 'focused session first; the rest load in the background without stealing focus');
   });
 });
 

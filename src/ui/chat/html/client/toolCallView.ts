@@ -869,6 +869,31 @@ export const toolCallViewClient = `
     return { layout: layout, full: layout + '||' + content.join('|') };
   }
 
+  // [CUSTOM- Collapsed tool cards keep only their head until the reader opens them.
+  // Building every body eagerly (and re-building it on every output chunk) was the
+  // long-session jank source: hundreds of hidden markdown hosts cost DOM construction
+  // and markdown round-trips for cards nobody has open.
+  var lazyBodies = new WeakMap();
+
+  /**
+   * Build a collapsed card's body on first open. Returns true when this call built it.
+   * Idempotent; also refreshes the body signature to the latest tool view model.
+   */
+  function materializeBody(body) {
+    if (!body) { return false; }
+    var pending = lazyBodies.get(body);
+    if (!pending) { return false; }
+    lazyBodies.delete(body);
+    fillToolBody(body, pending.tool, pending.entryId, pending.slotPrefix);
+    var wrap = body.parentNode;
+    if (wrap && wrap.setAttribute) {
+      var signature = bodySignature(pending.tool);
+      wrap.setAttribute('data-body-sig', signature.full);
+      wrap.setAttribute('data-body-layout', signature.layout);
+    }
+    return true;
+  }
+
   // [CUSTOM- pre.tool-raw -> the output text it shows, for the append-only patch.
   var rawOutputs = new WeakMap();
 
@@ -941,6 +966,7 @@ export const toolCallViewClient = `
   function render(tool, entryId, options) {
     var el = NS.dom.el;
     var slotPrefix = options && options.slotPrefix ? String(options.slotPrefix) : '';
+    var lazy = !!(options && options.lazy);
     var wrap = el('div', 'tool');
     wrap.setAttribute('data-tool-id', tool.toolCallId);
     if (tool.parentId) { wrap.setAttribute('data-parent-id', tool.parentId); }
@@ -993,10 +1019,14 @@ export const toolCallViewClient = `
     // command output. IN/OUT is one click away, and the head shows the agent's
     // description so the reader knows what is behind the caret.
     body.hidden = true;
-    fillToolBody(body, tool, entryId, slotPrefix);
-    var signature = bodySignature(tool);
-    wrap.setAttribute('data-body-sig', signature.full);
-    wrap.setAttribute('data-body-layout', signature.layout);
+    if (lazy) {
+      lazyBodies.set(body, {tool: tool, entryId: entryId, slotPrefix: slotPrefix});
+    } else {
+      fillToolBody(body, tool, entryId, slotPrefix);
+      var signature = bodySignature(tool);
+      wrap.setAttribute('data-body-sig', signature.full);
+      wrap.setAttribute('data-body-layout', signature.layout);
+    }
     wrap.appendChild(body);
     return wrap;
   }
@@ -1154,6 +1184,21 @@ export const toolCallViewClient = `
     if (head) { applyDuration(head, tool); }
     var body = node.querySelector('.tool-body');
     if (body) {
+      // [CUSTOM- Keep the deferred tool view in step while the card stays collapsed.
+      // The body (and its body signature) is built only when the card is opened; once
+      // built, the normal incremental update path below keeps it current.
+      var lazy = lazyBodies.get(body);
+      if (lazy) {
+        lazy.tool = tool;
+        if (entryId) { lazy.entryId = entryId; }
+        if (slotPrefix) { lazy.slotPrefix = slotPrefix; }
+        if (body.hidden) {
+          var inTranscriptDeferred = !node.closest || !!node.closest('.messages');
+          if (inTranscriptDeferred && node.parentNode) { refreshGroupingSoon(node.parentNode); }
+          return;
+        }
+        materializeBody(body);
+      }
       // [CUSTOM- Rebuild through the shared builder (so 'locations'
       // arriving late are actually rendered) while carrying over the user's
       // expansion state — and skip the whole rebuild when nothing the body
@@ -1256,6 +1301,7 @@ export const toolCallViewClient = `
   NS.toolCallView = {
     render: render,
     update: update,
+    materialize: materializeBody,
     refreshGrouping: refreshGrouping,
     // [CUSTOM- The coalesced form — the one every caller should
     // use unless it is already inside a rAF pass (transcriptView's delegate).

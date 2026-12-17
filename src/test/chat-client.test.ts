@@ -379,7 +379,12 @@ function loadClient(
     addEventListener: (type: string, fn: (event: any) => void) => {
       (docListeners[type] = docListeners[type] ?? []).push(fn);
     },
-    removeEventListener: () => {},
+    removeEventListener: (type: string, fn: (event: any) => void) => {
+      const list = docListeners[type];
+      if (!list) { return; }
+      const at = list.indexOf(fn);
+      if (at >= 0) { list.splice(at, 1); }
+    },
     body: new StubNode('body'),
   };
   // [CUSTOM- Document-level lookups resolve against the body: the permission
@@ -946,8 +951,12 @@ suite('chat client logic: thought markdown round-trip (stub DOM)', () => {
     assert.strictEqual(calls.length, 0, 'a STREAMING thought must stay plain text (a prefix would freeze)');
     assert.ok(!body.className.includes('md'));
 
-    // Settled: the client asks the extension to render it...
+    // Settled: the client keeps the collapsed thought light; opening it asks the
+    // extension to render the settled markdown...
     NS.transcriptView.patch('t2', { streaming: false, elapsedMs: 900 });
+    const openThought = body.parentNode as StubNode;
+    openThought.open = true;
+    openThought.dispatch('toggle', {});
     const asked = NS.transcriptView.pendingMarkdown() as Array<{ entryId: string; text: string }>;
     assert.deepStrictEqual(asked.map(a => a.entryId), ['t2'], 'the thought must be in the markdown batch');
 
@@ -965,8 +974,11 @@ suite('chat client logic: thought markdown round-trip (stub DOM)', () => {
     const container = new StubNode('div');
     const root = renderEntry(NS, container, { id: 't3', kind: 'thought', at: Date.now(), text: '原文', streaming: true });
     NS.transcriptView.patch('t3', { streaming: false, elapsedMs: 900 });
-    NS.transcriptView.patch('t3', { html: '<p>markdown</p>' });
     const body = root.querySelector('.thought-body') as StubNode;
+    const openThought = body.parentNode as StubNode;
+    openThought.open = true;
+    openThought.dispatch('toggle', {});
+    NS.transcriptView.patch('t3', { html: '<p>markdown</p>' });
 
     // The finalize patch carries no html; without the shared bookkeeping it would
     // re-render entry.text over the markdown the reader is looking at.
@@ -3357,6 +3369,7 @@ suite('chat client logic: details pane in the right rail (stub DOM)', () => {
       node.textContent = html;
     };
     openDetails(h);
+    h.NS.toolCallView.materialize(h.messages.querySelector('.tool-body'));
 
     const requests = h.NS.toolCallView.pendingMarkdownItems('s1') as Array<{ key: string; text: string }>;
     assert.strictEqual(requests.length, 1, 'one request per text, even with two hosts');
@@ -6988,10 +7001,14 @@ suite('chat client logic: markdown asks for itself (stub DOM, )', () => {
     assert.strictEqual(h.NS.transcriptView.pendingMarkdown().length, 1);
   });
 
-  test('a settled thought asks too', () => {
+  test('a settled thought asks too once opened', () => {
     const h = withRequestLog();
     h.NS.transcriptView.append(
       { id: 't1', kind: 'thought', at: Date.now(), text: '_hmm_', streaming: false }, undefined);
+    assert.strictEqual(h.asked(), 0, 'a collapsed settled thought does not render markdown yet');
+    const node = h.NS.transcriptView.node('t1') as StubNode;
+    (node.querySelector('.thought-body')!.parentNode as StubNode).open = true;
+    node.dispatch('toggle', {});
     assert.ok(h.asked() > 0);
     assert.strictEqual(h.NS.transcriptView.pendingMarkdown().length, 1);
   });
@@ -7006,14 +7023,18 @@ suite('chat client logic: markdown asks for itself (stub DOM, )', () => {
     assert.strictEqual(batch[0].streaming, true);
   });
 
-  test('and asks as soon as it settles', () => {
+  test('and asks when the settled thought is opened', () => {
     const h = withRequestLog();
     h.NS.transcriptView.append(
       { id: 't3', kind: 'thought', at: Date.now(), text: '_hmm_', streaming: true }, undefined);
     assert.ok(h.asked() > 0);
     h.NS.transcriptView.pendingMarkdown();
     h.NS.transcriptView.patch('t3', { streaming: false });
-    assert.ok(h.asked() > 0, 'the finalize patch is what lets it ask');
+    assert.strictEqual(h.asked() > 0, true, 'the streaming request was already sent');
+    const node = h.NS.transcriptView.node('t3') as StubNode;
+    (node.querySelector('.thought-body')!.parentNode as StubNode).open = true;
+    node.dispatch('toggle', {});
+    assert.ok(h.asked() > 0, 'opening the settled thought lets it ask');
     assert.strictEqual(h.NS.transcriptView.pendingMarkdown().length, 1);
   });
 
@@ -10272,20 +10293,30 @@ suite('chat client logic: agent map (stub DOM)', () => {
     const list = new StubNode('div');
     const detail = new StubNode('div');
     detail.hidden = true;
+    const splitter = new StubNode('div');
+    splitter.hidden = true;
+    const resizeX = new StubNode('div');
+    const resizeY = new StubNode('div');
     panel.appendChild(close);
     panel.appendChild(subtitle);
     panel.appendChild(list);
+    panel.appendChild(splitter);
     panel.appendChild(detail);
+    panel.appendChild(resizeX);
+    panel.appendChild(resizeY);
     const loaded = loadClient({
       agentMapBtn: btn, agentMapPanel: panel, agentMapClose: close,
       agentMapSubtitle: subtitle, agentMapList: list, agentMapDetail: detail,
+      agentMapSplitter: splitter, agentMapResizeX: resizeX, agentMapResizeY: resizeY,
     });
     const posted: Array<Record<string, unknown>> = [];
     loaded.NS.bridge.post = (message: Record<string, unknown>) => { posted.push(message); };
+    const persisted: Array<Record<string, any>> = [];
+    loaded.NS.boot.persistUi = (patch: Record<string, any>) => { persisted.push(patch); };
     loaded.NS.agentMap.init();
     return {
       NS: loaded.NS, doc: loaded.doc, docListeners: loaded.docListeners,
-      btn, panel, subtitle, list, detail, posted,
+      btn, panel, subtitle, list, detail, splitter, resizeX, resizeY, posted, persisted,
     };
   }
 
@@ -10421,6 +10452,61 @@ suite('chat client logic: agent map (stub DOM)', () => {
     assert.strictEqual(h.btn.hidden, true, '换会话先清掉旧徽标');
     assert.strictEqual(h.posted[1].type, 'requestAgentMap');
     assert.strictEqual(h.posted[1].sessionId, 's2');
+  });
+
+  test('panel width / height / detail height can be dragged and are kept per session', () => {
+    const h = harness();
+    h.panel.parentNode = new StubNode('div');
+    (h.panel.parentNode as StubNode).clientWidth = 600;
+    h.NS.agentMap.setFocus('s1');
+    h.NS.agentMap.setSnapshot(snapshot([{
+      agentId: 'child-1', parentId: 's1', title: 'Explorer', state: 'idle',
+    }], 0));
+    dispatchClick(h.btn, h.docListeners);
+    dispatchClick(h.list.querySelector('.agent-map-row')!, h.docListeners);
+    assert.strictEqual(h.detail.hidden, false);
+    assert.strictEqual(h.splitter.hidden, false);
+
+    const pointerDown = (node: StubNode, x: number, y: number) => {
+      node.dispatch('pointerdown', {
+        button: 0, clientX: x, clientY: y, pointerId: 1,
+        preventDefault: () => {}, stopPropagation: () => {},
+      });
+    };
+    const pointerMove = (x: number, y: number) => {
+      for (const fn of h.docListeners.pointermove ?? []) { fn({ clientX: x, clientY: y, preventDefault: () => {} }); }
+    };
+    const pointerUp = () => {
+      for (const fn of h.docListeners.pointerup ?? []) { fn({}); }
+    };
+
+    h.panel.offsetWidth = 500;
+    h.panel.offsetHeight = 440;
+    h.detail.offsetHeight = 170;
+    pointerDown(h.resizeX, 100, 50);
+    pointerMove(160, 50);
+    pointerUp();
+    assert.strictEqual(h.panel.style.width, '560px');
+
+    pointerDown(h.splitter, 100, 200);
+    pointerMove(100, 160);
+    pointerUp();
+    assert.strictEqual(h.detail.style.height, '210px');
+
+    pointerDown(h.resizeY, 100, 100);
+    pointerMove(100, 40);
+    pointerUp();
+    assert.strictEqual(h.panel.style.height, '500px');
+
+    const saved = h.persisted[h.persisted.length - 1].agentMapLayoutBySession.s1;
+    assert.deepStrictEqual(saved, { width: 560, height: 500, detailHeight: 210 });
+
+    h.NS.agentMap.setFocus('s2');
+    assert.strictEqual(h.panel.style.width, '', 'another session starts at the default size');
+    h.NS.agentMap.setFocus('s1');
+    assert.strictEqual(h.panel.style.width, '560px', 'coming back restores this session size');
+    assert.strictEqual(h.panel.style.height, '500px');
+    assert.strictEqual(h.detail.style.height, '210px');
   });
 });
 

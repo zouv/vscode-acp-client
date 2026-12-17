@@ -459,7 +459,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
    * what the tab-switch-during-load fix must not do. Dropping the duplicate request
    * here keeps one opener (which already focuses early) and avoids a second load.
    */
-  private readonly openingHistorySessions = new Set<string>();
+  private readonly openingHistorySessions = new Map<string, Promise<boolean>>();
   /**
    * [CUSTOM- Alt+T ("reopen the last closed session") undo stack, most recent last.
    *
@@ -1215,11 +1215,18 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
             // comes back. It must fire on success AND failure, or the card never
             // leaves the restoring phase.
             void this.openSnapshotSession(entry).then(
-              ok => this.post({ type: 'restoreFinished', sessionId: target, ok, snapshot: true }, from),
-              () => this.post({ type: 'restoreFinished', sessionId: target, ok: false, snapshot: true }, from),
+              ok => {
+                this.post({ type: 'restoreFinished', sessionId: target, ok, snapshot: true }, from);
+                this.restoreRemainingSnapshotSessions(sessions, target);
+              },
+              () => {
+                this.post({ type: 'restoreFinished', sessionId: target, ok: false, snapshot: true }, from);
+                this.restoreRemainingSnapshotSessions(sessions, target);
+              },
             );
           } else {
             this.post({ type: 'restoreFinished', sessionId: target, ok: false, snapshot: true }, from);
+            this.restoreRemainingSnapshotSessions(sessions, target);
           }
         } else {
           this.post({ type: 'restoreFinished', sessionId: '', ok: false, snapshot: true }, from);
@@ -4273,6 +4280,34 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     cwd?: string,
     title?: string,
     fromDraft = false,
+    keepOthers = false,
+  ): Promise<boolean> {
+    const inFlight = sessionId ? this.openingHistorySessions.get(sessionId) : undefined;
+    if (inFlight) {
+      const ok = await inFlight;
+      if (ok) {
+        const live = sessionOf(this.sessionManager, sessionId);
+        if (live) { this.sessionManager.focusSession(sessionId, { force: true }); }
+      }
+      return ok;
+    }
+    const run = this.openHistorySession(agentName, sessionId, cwd, title, fromDraft, keepOthers);
+    if (sessionId) { this.openingHistorySessions.set(sessionId, run); }
+    try {
+      return await run;
+    } finally {
+      if (sessionId && this.openingHistorySessions.get(sessionId) === run) {
+        this.openingHistorySessions.delete(sessionId);
+      }
+    }
+  }
+
+  private async openHistorySession(
+    agentName: string,
+    sessionId: string,
+    cwd?: string,
+    title?: string,
+    fromDraft = false,
     // [CUSTOM- 恢复上次的会话：**保留**其它已打开的会话（099 的"替换语义"是给历史
     // 选择器用的 —— 那是导航，不该越点越多；恢复则相反，它就是要多开）。
     keepOthers = false,
@@ -4281,11 +4316,6 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     const routed = this.panelAgent(agentName ? this.sessionManager.routeSessionAgent(agentName, sessionId) : undefined);
     const agent = routed && getAgentConfig(routed) ? routed : this.panelAgent(agentName);
     if (!agent || !sessionId) { return false; }
-    if (this.openingHistorySessions.has(sessionId)) {
-      log(`${LOG_PREFIX}: ${sessionId} is already being opened; ignoring the duplicate request`);
-      return true;
-    }
-    this.openingHistorySessions.add(sessionId);
     log(`${LOG_PREFIX}: opening history session ${sessionId} of ${agent}${cwd ? ` (cwd ${cwd})` : ''}`);
     try {
       // [CUSTOM- Picking from the history list SWITCHES the panel, it does
@@ -4357,8 +4387,6 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     } catch (e) {
       this.reportError(null, e);
       return false;
-    } finally {
-      this.openingHistorySessions.delete(sessionId);
     }
   }
 
@@ -5235,16 +5263,29 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
    * · 它**不动**其它已打开的会话（历史选择器有"替换语义"，恢复是"多开"）；
    * · 失败（会话在 agent 侧已经没了/转录被删）时把这一条从快照里摘掉，别下次再拿它问用户。
    */
-  private async openSnapshotSession(entry: RecoverableSession): Promise<boolean> {
+  private async openSnapshotSession(entry: RecoverableSession, background = false): Promise<boolean> {
+    const inFlight = this.openingHistorySessions.get(entry.sessionId);
+    if (inFlight) { return inFlight; }
+    const run = this.openSnapshotSessionOnce(entry, background);
+    this.openingHistorySessions.set(entry.sessionId, run);
+    try {
+      return await run;
+    } finally {
+      if (this.openingHistorySessions.get(entry.sessionId) === run) {
+        this.openingHistorySessions.delete(entry.sessionId);
+      }
+    }
+  }
+
+  private async openSnapshotSessionOnce(entry: RecoverableSession, background: boolean): Promise<boolean> {
     const agent = this.panelAgent(entry.agentName);
     if (!agent) { return false; }
-    if (this.openingHistorySessions.has(entry.sessionId)) { return false; }
-    this.openingHistorySessions.add(entry.sessionId);
     try {
       await this.preloadTranscriptTimes(agent, entry.sessionId, entry.cwd);
       const stored = this.sessionManager.getHistoryStore()?.get(agent, entry.sessionId);
       await this.sessionManager.openExistingSession(agent, entry.sessionId, {
         cwd: entry.cwd, title: entry.title, additionalDirectories: stored?.additionalDirectories,
+        focus: !background,
       });
       const opened = sessionOf(this.sessionManager, entry.sessionId);
       if (opened?.additionalDirectories?.length) {
@@ -5259,11 +5300,28 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         focused: this.openSessions?.focused ?? null,
       };
       this.globalState?.update(OPEN_SESSIONS_KEY, this.openSessions);
-      this.reportError(null, e);
+      if (!background) { this.reportError(null, e); }
       return false;
-    } finally {
-      this.openingHistorySessions.delete(entry.sessionId);
     }
+  }
+
+  /**
+   * After the focused restored tab is back, initialize the remaining snapshot tabs in the
+   * background (one at a time, without stealing focus). Each finished load registers its
+   * session and `refreshSessions` replaces the local "not loaded yet" tab.
+   */
+  private restoreRemainingSnapshotSessions(sessions: readonly RecoverableSession[], skipId: string | null): void {
+    const queue = sessions.filter(entry => entry.sessionId !== skipId);
+    if (queue.length === 0) { return; }
+    void (async () => {
+      for (const entry of queue) {
+        if (this.sessionManager.getSession(entry.sessionId)) { continue; }
+        if (!this.openSessions?.sessions.some(s => s.sessionId === entry.sessionId)) { continue; }
+        if (this.openingHistorySessions.has(entry.sessionId)) { continue; }
+        await this.openSnapshotSession(entry, true);
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    })();
   }
 
   /** 活着的会话，按客户端那份手工顺序排（不在表里的按 SessionManager 的顺序接在后面）。 */

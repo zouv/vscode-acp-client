@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { ModelProvider } from '../config/ModelProviders';
 import {
-  CODEX_PROVIDER_KEY_ENV, claudeRoutingEnv, codexProviderEnv, codexProviderId, providerApplies, providerApiFor,
-  providerLaunchEnv, providerSessionEnv,
+  CODEX_EXTRA_MODELS_ENV, CODEX_PROVIDER_KEY_ENV, claudeRoutingEnv, codexExtraModelsEnv, codexProviderEnv, codexProviderId,
+  providerApplies, providerApiFor, providerLaunchEnv, providerSessionEnv,
 } from './ProviderRouting';
 
 const provider = (over: Partial<ModelProvider> = {}): ModelProvider => ({
@@ -131,5 +131,12 @@ describe('providerLaunchEnv / providerSessionEnv', () => {
     expect(providerSessionEnv('claude', provider(), 'k')?.ANTHROPIC_AUTH_TOKEN).toBe('k');
     expect(providerSessionEnv('codex', provider({ apiType: 'openai' }), 'k')).toBeUndefined();
     expect(providerSessionEnv('claude', provider({ apiType: 'openai' }), 'k')).toBeUndefined();
+  });
+
+  it('passes trimmed, deduped client model ids to the Codex adapter', () => {
+    expect(codexExtraModelsEnv([])).toEqual({});
+    expect(codexExtraModelsEnv([' ', 'model-a[1m]', 'model-b', 'model-b'])).toEqual({
+      [CODEX_EXTRA_MODELS_ENV]: JSON.stringify(['model-b']),
+    });
   });
 });

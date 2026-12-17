@@ -226,5 +226,5 @@
 | 命令输出 | 不走客户端 `terminal/create`：工具卡 content 放 `{type:'terminal', terminalId:<toolCallId>}`，输出分片在 `_meta.terminal_output_delta`，结束在 `_meta.terminal_exit`；无终端的命令 `rawOutput` 只有 `{exit_code}`、输出进 content 文本 | **✅** `transcript/agentTerminals.ts` 累加并渲染成 console 文本。**不要**为此声明 `_meta.terminal_output_delta`：Claude 适配器也认这个键，会改变它的 Bash 输出形态 |
 | plan | 客户端没声明 `plan` 能力时，计划以**助手消息文本**下发 | 🟡 声明 `plan` + 渲染 `plan_update` 后可得结构化计划 |
 | AIR 扩展 | 多数 AIR 扩展需声明 `_meta.jetbrains.air` 才启用（diff patch / goal / 后台终端任务 / session failure）；但 **`session/fork` 的 `_meta.jetbrains.air.fork`（`version: 1` + `messageId`）无需 opt-in**，按消息裁剪历史 | ✅ 消息级 Fork/Rewind 走它（Claude/Codex 通用）；其余 AIR 扩展暂不接 |
-| 自定义模型 | 官方包不认 `_meta.extraModels`（Codex 走自己的 `config.toml` / `CODEX_CONFIG` / `MODEL_PROVIDER`）；**VAC fork** 在 `session/new | load | resume` 读取 `_meta.extraModels`，把缺失的 id 追加进 model 配置项（名称/描述由客户端映射） | ✅ fork 注入；官方包保持 profile 不注入 |
+| 自定义模型 | 官方包不认 `_meta.extraModels`（Codex 走自己的 `config.toml` / `CODEX_CONFIG` / `MODEL_PROVIDER`）；**VAC fork** 在 `session/new | load | resume` 读取 `_meta.extraModels`，把缺失的 id 追加进 model 配置项（名称/描述由客户端映射），并在启动 app-server 前读取 `CODEX_ACP_EXTRA_MODELS` 把这些 id 并入当前生效的 `model_catalog_json` 目录/内置目录，避免 Codex 使用 fallback metadata | ✅ fork 注入；官方包保持 profile 不注入 |
 

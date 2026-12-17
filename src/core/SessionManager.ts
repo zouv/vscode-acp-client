@@ -601,9 +601,11 @@ export class SessionManager extends EventEmitter {
   async ensureConnected(agentName: string, preferredCwd?: string): Promise<ConnectionInfo> {
     const recovery = this.recoveries.get(agentName);
     if (recovery) { await recovery.promise; }
-    // A provider connection whose provider was edited restarts once nothing runs on it.
-    if (providerOfAgent(agentName) && this.connector.isStale(agentName) && !this.store.hasAgent(agentName)) {
-      log(`Provider settings of ${agentName} changed; restarting its idle process`);
+    // A provider connection whose provider was edited, or a Codex connection whose custom model list changed,
+    // restarts once nothing runs on it.
+    if ((providerOfAgent(agentName) || getAgentKind(agentName) === 'codex')
+      && this.connector.isStale(agentName) && !this.store.hasAgent(agentName)) {
+      log(`Launch config of ${agentName} changed; restarting its idle process`);
       await this.disconnectAgent(agentName);
     }
     const conn = await this.connector.ensure(agentName, preferredCwd);
@@ -945,7 +947,7 @@ export class SessionManager extends EventEmitter {
   async openExistingSession(
     agentName: string,
     sessionId: string,
-    opts: { cwd?: string; title?: string; additionalDirectories?: string[] } = {},
+    opts: { cwd?: string; title?: string; additionalDirectories?: string[]; focus?: boolean } = {},
   ): Promise<'live' | 'load' | 'resume'> {
     const existing = this.liveOrJoin(agentName, sessionId);
     if (existing) { return this.openedLive(agentName, sessionId, await existing, opts); }
@@ -955,35 +957,41 @@ export class SessionManager extends EventEmitter {
     const started = this.liveOrJoin(agentName, sessionId);
     if (started) { return this.openedLive(agentName, sessionId, await started, opts); }
     const caps = this.getCachedCapabilities(agentName);
+    const focus = opts.focus !== false;
     if (caps?.load) {
-      await this.loadSession(agentName, sessionId, opts.cwd, opts.title, opts.additionalDirectories);
+      await this.loadSession(agentName, sessionId, opts.cwd, opts.title, opts.additionalDirectories, focus);
       return 'load';
     }
     if (caps?.resume) {
-      await this.resumeSession(agentName, sessionId, opts.cwd, opts.title, opts.additionalDirectories);
+      await this.resumeSession(agentName, sessionId, opts.cwd, opts.title, opts.additionalDirectories, focus);
       return 'resume';
     }
     throw new Error(`Agent "${agentName}" does not support loading or resuming sessions.`);
   }
 
-  private async openedLive(agentName: string, sessionId: string, session: SessionInfo, opts: { cwd?: string; title?: string }): Promise<'live'> {
+  private async openedLive(
+    agentName: string,
+    sessionId: string,
+    session: SessionInfo,
+    opts: { cwd?: string; title?: string; focus?: boolean },
+  ): Promise<'live'> {
     if (!this.getConnectionForSession(sessionId)) { await this.ensureConnected(agentName, opts.cwd); }
     if (opts.title && !session.title) { session.title = opts.title; }
-    this.focusSession(sessionId, { force: true });
+    if (opts.focus !== false) { this.focusSession(sessionId, { force: true }); }
     return 'live';
   }
 
-  async loadSession(agentName: string, sessionId: string, requestedCwd?: string, title?: string, additionalDirectories?: string[]): Promise<SessionInfo> {
+  async loadSession(agentName: string, sessionId: string, requestedCwd?: string, title?: string, additionalDirectories?: string[], focus = true): Promise<SessionInfo> {
     const existing = this.liveOrJoin(agentName, sessionId);
-    if (existing) { return this.refocus(agentName, sessionId, await existing, requestedCwd); }
-    return this.shareOpen(agentName, sessionId, () => this.loadSessionNow(agentName, sessionId, requestedCwd, title, additionalDirectories));
+    if (existing) { return this.refocus(agentName, sessionId, await existing, requestedCwd, focus); }
+    return this.shareOpen(agentName, sessionId, () => this.loadSessionNow(agentName, sessionId, requestedCwd, title, additionalDirectories, focus));
   }
 
   /** Light path: no history replay. */
-  async resumeSession(agentName: string, sessionId: string, requestedCwd?: string, title?: string, additionalDirectories?: string[]): Promise<SessionInfo> {
+  async resumeSession(agentName: string, sessionId: string, requestedCwd?: string, title?: string, additionalDirectories?: string[], focus = true): Promise<SessionInfo> {
     const existing = this.liveOrJoin(agentName, sessionId);
-    if (existing) { return this.refocus(agentName, sessionId, await existing, requestedCwd); }
-    return this.shareOpen(agentName, sessionId, () => this.resumeSessionNow(agentName, sessionId, requestedCwd, title, additionalDirectories));
+    if (existing) { return this.refocus(agentName, sessionId, await existing, requestedCwd, focus); }
+    return this.shareOpen(agentName, sessionId, () => this.resumeSessionNow(agentName, sessionId, requestedCwd, title, additionalDirectories, focus));
   }
 
   /** The live session, or the open already in flight for it; undefined when the caller must open it. */
@@ -1006,13 +1014,13 @@ export class SessionManager extends EventEmitter {
     return job.promise;
   }
 
-  private async refocus(agentName: string, sessionId: string, session: SessionInfo, cwd?: string): Promise<SessionInfo> {
+  private async refocus(agentName: string, sessionId: string, session: SessionInfo, cwd?: string, focus = true): Promise<SessionInfo> {
     if (!this.getConnectionForSession(sessionId)) { await this.ensureConnected(agentName, cwd); }
-    this.focusSession(sessionId, { force: true });
+    if (focus) { this.focusSession(sessionId, { force: true }); }
     return session;
   }
 
-  private async loadSessionNow(agentName: string, sessionId: string, requestedCwd?: string, title?: string, additionalDirectories?: string[]): Promise<SessionInfo> {
+  private async loadSessionNow(agentName: string, sessionId: string, requestedCwd?: string, title?: string, additionalDirectories?: string[], focus = true): Promise<SessionInfo> {
     const conn = await this.ensureConnected(agentName);
     if (!this.getCachedCapabilities(agentName)?.load) {
       throw new Error(`Agent "${agentName}" does not support session/load.`);
@@ -1027,7 +1035,7 @@ export class SessionManager extends EventEmitter {
     this.loadingSessionIds.add(sessionId);
     this.emit('session-created', sessionId, agentName, 'load' satisfies SessionOrigin);
     // Focus first so the panel repaints from the new session, then shows the loading overlay
-    this.focusSession(sessionId, { force: true });
+    if (focus) { this.focusSession(sessionId, { force: true }); }
     this.emit('session-load-start', sessionId, agentName);
 
     try {
@@ -1058,7 +1066,7 @@ export class SessionManager extends EventEmitter {
     return placeholder;
   }
 
-  private async resumeSessionNow(agentName: string, sessionId: string, requestedCwd?: string, title?: string, additionalDirectories?: string[]): Promise<SessionInfo> {
+  private async resumeSessionNow(agentName: string, sessionId: string, requestedCwd?: string, title?: string, additionalDirectories?: string[], focus = true): Promise<SessionInfo> {
     const conn = await this.ensureConnected(agentName);
     if (!this.getCachedCapabilities(agentName)?.resume) {
       throw new Error(`Agent "${agentName}" does not support session/resume.`);
@@ -1086,7 +1094,7 @@ export class SessionManager extends EventEmitter {
     const session = this.buildSession(conn, agentName, agentId, sessionId, cwd, response, { title, ...directories });
     this.registerSession(session);
     this.emit('session-created', sessionId, agentName, 'resume' satisfies SessionOrigin);
-    this.focusSession(sessionId, { force: true });
+    if (focus) { this.focusSession(sessionId, { force: true }); }
     this.historyStore?.upsertNew(agentName, cwd, sessionId);
     return session;
   }
