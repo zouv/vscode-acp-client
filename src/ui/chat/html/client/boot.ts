@@ -735,6 +735,7 @@ export const bootClient = `
 
       // [CUSTOM- Outline pin/width prefs come back with boot.
       case 'uiPrefs':
+        if (NS.i18n) { NS.i18n.setLanguage(message.language); }
         NS.outline.applyPrefs(message);
         // [CUSTOM- 同一条记录里还有 tab 的手工顺序（宿主在 setUiPref 之后
         // 也会广播一次，所以**另一个面**改了顺序这边立刻跟上）。
@@ -758,7 +759,8 @@ export const bootClient = `
 
       // [CUSTOM- 设置面板的数据（回复 getSettings，以及每次 setSetting 之后的重发）。
       case 'settings':
-        if (NS.settingsPanel) { NS.settingsPanel.setItems(message.items || []); }
+        if (NS.i18n) { NS.i18n.setLanguage(message.language); }
+        if (NS.settingsPanel) { NS.settingsPanel.setItems(message.items || [], message.language); }
         break;
 
       // [CUSTOM- 自定义模型变了：输入卡菜单的别名/描述要立刻换，不能等下一次 meta。

@@ -85,6 +85,7 @@ export const outlineClient = `
   var tab = 'messages';
   var tabContainers = [];
   var cardsPending = false;
+  var scrollQueued = false;
 
   var CARD_ICON = {
     content: 'document',
@@ -421,8 +422,12 @@ export const outlineClient = `
 
   /** Coalesced scroll pass: layout reads happen here, never in the handler. */
   function onScroll() {
-    if (!isOpen) { return; }
-    NS.dom.schedule(function () { if (isOpen) { syncActive(); } });
+    if (!isOpen || scrollQueued) { return; }
+    scrollQueued = true;
+    NS.dom.schedule(function () {
+      scrollQueued = false;
+      if (isOpen) { syncActive(); }
+    });
   }
 
   function jump(id) {

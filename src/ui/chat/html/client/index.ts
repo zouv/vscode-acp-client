@@ -5,6 +5,7 @@
 // 统一挂到 `window.__vac` 命名空间下。顺序只影响**加载时**的相互引用；
 // 运行时引用（如 NS.bridge 由 boot 提供）不受顺序影响。
 import { domClient } from './dom';
+import { i18nClient } from './i18n';
 import { iconsClient } from './icons';
 import { mermaidClient } from './mermaid';
 import { scrollClient } from './scroll';
@@ -61,6 +62,7 @@ import { bootClient } from './boot';
 
 const MODULES: ReadonlyArray<string> = [
   domClient,
+  i18nClient,
   // Record-type icons are used by both transcriptView and toolCallView, so they
   // are registered before either of them.
   iconsClient,

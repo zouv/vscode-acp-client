@@ -11,6 +11,19 @@
 
 ---
 
+## [1.23.3] - 2026-12-17
+
+### 修复
+- **Restore Sessions 后其余页签仍停留“未加载”状态**：打开焦点会话时触发的快照重写会把尚未加载的恢复项从 `openSessions` 冲掉，后台恢复队列随后误判为“已被用户关闭”而全部跳过；现在用独立的 `restoreQueue` 驱动后台加载，并在 `saveOpenSessions` 中把待恢复项按原顺序合并回快照，直到加载完成、失败或用户关闭页签。
+- **长会话（消息卡片很多）快速滚轮跟不上鼠标 / 渲染卡顿后更明显**：未聚焦卡片不再在每次滚轮事件里读内层滚动区布局；面板滚轮滚动按帧合并写入；`scroll` 事件里的贴底判定/诊断重排合并到每帧一次；置顶用户消息在滚动帧里从 O(全部用户消息) 的 `offsetTop` 扫描改为二分查找边界附近记录；大纲与左侧导轨的滚动回调也按帧去重。
+
+### 变更
+- **左侧 VAC 侧边栏首次安装的默认布局**：Dashboard 与 Agents 默认折叠，Chat 默认展开（`package.json` 视图 `visibility: collapsed / visible`）。
+- **设置面板 Agent default models / Model providers 顺序与说明**：Agent default models 移到 Model providers 上方，并在描述和模型编辑器里注明其请求基于 Agent 工具自身配置的 Base URL（不是 Model providers）。
+- **设置面板支持中英文切换（默认英文）**：General 新增 Language（English / 中文）；设置项标签、描述、选项、子编辑器、作用域说明与快捷键提示均接入共享词典（`src/ui/chat/uiLanguage.ts` + `client/i18n.ts`），切换后即时重绘并持久化到全局 UI 偏好。
+
+---
+
 ## [1.23.2] - 2026-12-17
 
 ### 修复

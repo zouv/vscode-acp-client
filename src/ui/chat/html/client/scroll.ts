@@ -30,6 +30,10 @@ export const scrollClient = `
   // [CUSTOM- 切换会话 / 恢复贴底后，markdown 回填会把记录撑高：先把「贴底」这个意图留着，
   // 等 markdown 分片落地时重新压回底部。真实用户滚动后才放弃（与 restoreTarget 同一条规矩）。
   var pendingBottom = false;
+  // 滚轮滚动面板的合帧累加：同一帧里的多个 wheel 事件只写一次 scrollTop，
+  // 把「写 → 回读夹紧值」的强制布局压到每帧一次。
+  var pendingWheelY = 0;
+  var wheelScrollQueued = false;
 
   // [CUSTOM- Tail 的**根本保证**（见 init 里的说明）：记录节点高度一变就把视口压回底部。
   // 观察的是 #messages 的直系子节点，因为它们是高度变化的发生地。
@@ -516,10 +520,12 @@ export const scrollClient = `
       var focused = !!(activeCard && card === activeCard);
       // 聚焦卡片的滚动目标是"它自己的滚动区"；滚动区被重建（工具 body 每个 chunk 都会重建）
       // 或内容缩到装不下时，退回落点所在的那一个。
+      // 未聚焦卡片不查内层滚动区：nearestVertScroller 会读 getComputedStyle/scrollHeight，
+      // 快速滚轮时每个事件一次强制重排；未聚焦时根本不会滚内层，查了也是白查。
       var own = focused && activeScroller
         && (document.contains ? document.contains(activeScroller) : !!activeScroller.parentNode)
         && isVertScrollable(activeScroller);
-      var scroller = own ? activeScroller : nearestVertScroller(target);
+      var scroller = focused ? (own ? activeScroller : nearestVertScroller(target)) : null;
       var horizontal = delta.x ? nearestHorizScroller(target) : null;
       event.preventDefault();
       if (horizontal) { scrollHorizontal(horizontal, delta.x); }
@@ -529,14 +535,7 @@ export const scrollClient = `
         scrollInner(scroller, delta.y);
       } else {
         if (focused) { setActive(null); }
-        var before = container.scrollTop;
-        writeTop(before + delta.y);
-        // A wheel down at the very bottom is clamped to the same position. That is
-        // not a reading change, so it must neither cancel Tail nor open the 800ms
-        // "user scrolled" window.
-        if (Math.abs(container.scrollTop - before) > 0.5) {
-          notePanelUserScroll();
-        }
+        queuePanelWheel(delta.y);
       }
       if (card !== lastGateCard) {
         lastGateCard = card;
@@ -708,11 +707,10 @@ export const scrollClient = `
       pendingBottom = false;
       restoreAnchor = null;
     }
-    // Layout reads stay in the rAF pass while a user gesture is held (scroll
-    // events can arrive several times per frame and a forced layout each time
-    // makes native thumb drags lag). Normal wheel/keyboard/layout scrolls keep
-    // the synchronous recompute so remember() never reads a stale pinned state.
-    if (gestureHeld()) { scheduleRecompute(); } else { recompute(); }
+    // 每帧最多重算一次：快速滚轮会让一帧内来多个 scroll 事件，而 recompute 要读
+    // getComputedStyle / scrollHeight / rect —— 逐事件同步读就是滚动卡顿的来源。
+    // remember() 在切会话前会补算一次待决的 recompute，不会存到过期的 pinned。
+    scheduleRecompute();
   }
 
   /**
@@ -804,6 +802,37 @@ export const scrollClient = `
     // new start point; the old press position must not look like user movement.
     if (barDragging) { barStartTop = container.scrollTop; barMoved = false; }
     if (middleScrolling) { middleStartTop = container.scrollTop; middleMoved = false; }
+  }
+
+  /** 把本帧累积的面板滚轮量一次写下去（写一次、回读一次）。 */
+  function flushWheelScroll() {
+    wheelScrollQueued = false;
+    var delta = pendingWheelY;
+    pendingWheelY = 0;
+    if (!container || !delta) { return; }
+    var before = container.scrollTop;
+    writeTop(before + delta);
+    // A wheel down at the very bottom is clamped to the same position. That is
+    // not a reading change, so it must neither cancel Tail nor open the 800ms
+    // "user scrolled" window.
+    if (Math.abs(container.scrollTop - before) > 0.5) {
+      notePanelUserScroll();
+    }
+  }
+
+  /** 面板滚轮合帧：一帧内只排一次写，快速滚轮不逐事件强制布局。 */
+  function queuePanelWheel(delta) {
+    if (!delta) { return; }
+    pendingWheelY += delta;
+    if (wheelScrollQueued) { return; }
+    wheelScrollQueued = true;
+    if (NS.dom && NS.dom.schedule) { NS.dom.schedule(flushWheelScroll); }
+    else { flushWheelScroll(); }
+  }
+
+  /** 程序跳转 / 切会话之前丢掉尚未落地的滚轮量，避免它盖过新的程序位置。 */
+  function cancelPendingWheel() {
+    pendingWheelY = 0;
   }
 
   /**
@@ -1043,6 +1072,7 @@ export const scrollClient = `
       return;
     }
     NS.dom.schedule(function () {
+      if (!recomputePending) { return; }
       recomputePending = false;
       if (container) { recompute(); }
     });
@@ -1050,6 +1080,7 @@ export const scrollClient = `
 
   /** Tail 开启时持续置底；关闭时只重算 pinned / Jump，绝不移动视口。 */
   function follow() {
+    if (pendingWheelY) { flushWheelScroll(); }
     if (!container || followPending) { return; }
     // pinned 只是几何观测：浏览器布局滚动可能留下 tail=true / pinned=false，
     // 真实用户滚动则会先取消 Tail，因此持续跟随只看 tail。
@@ -1126,6 +1157,7 @@ export const scrollClient = `
   /** Unconditional jump — used when switching sessions or after a replay. */
   function toBottom() {
     if (!container) { return; }
+    cancelPendingWheel();
     pinned = true;
     hideJump();
     restoreTarget = null;
@@ -1143,6 +1175,7 @@ export const scrollClient = `
    */
   function jumpToLatest() {
     if (!container) { return; }
+    cancelPendingWheel();
     bottomFrameEpoch++;
     pinned = true;
     hideJump();
@@ -1159,6 +1192,7 @@ export const scrollClient = `
    */
   function jumpToTop() {
     if (!container) { return; }
+    cancelPendingWheel();
     bottomFrameEpoch++;
     cancelTail('scroll');
     restoreTarget = null;
@@ -1189,6 +1223,7 @@ export const scrollClient = `
    */
   function jumpTo(node, clearance) {
     if (!container || !node) { return; }
+    cancelPendingWheel();
     var top = node.offsetTop - container.offsetTop - (clearance || 0);
     if (top < 0) { top = 0; }
     // [CUSTOM- 跳到某条记录 = 用户主动离开底部 ⇒ 取消 Tail（和"滚动改了阅读进度"同一语义）。
@@ -1228,6 +1263,7 @@ export const scrollClient = `
    */
   function jumpToOffset(top) {
     if (!container) { return; }
+    cancelPendingWheel();
     var target = Number(top);
     if (!isFinite(target)) { return; }
     var max = Math.max(0, container.scrollHeight - container.clientHeight);
@@ -1256,7 +1292,7 @@ export const scrollClient = `
     if (was !== next) { logScrollState('tail:' + (next ? 'on' : 'off'), true); }
     if (!tail || !container) { return; }
     restoreTarget = null;
-    if (immediate === true) { writeTop(container.scrollHeight); }
+    if (immediate === true) { cancelPendingWheel(); writeTop(container.scrollHeight); }
   }
 
   function isTail() { return tail; }
@@ -1281,6 +1317,8 @@ export const scrollClient = `
   // 只记 top 的话，一个本来贴底的会话切回来会停在半空；只记 pinned 又会丢掉阅读位置。
   function remember(sessionId) {
     if (!container || !sessionId) { return; }
+    if (pendingWheelY) { flushWheelScroll(); }
+    if (recomputePending) { recomputePending = false; recompute(); }
     // [CUSTOM- 恢复/贴底意图尚未落地时，别把「压缩高度下被夹断的 scrollTop」当成
     // 用户阅读位置存进记忆：否则每次切回来都回到同一个错位。贴底意图照实记成 pinned。
     var savedTop = container.scrollTop;
@@ -1309,6 +1347,7 @@ export const scrollClient = `
   }
 
   function restore(sessionId) {
+    cancelPendingWheel();
     restoreEpoch++;
     restoreAnchor = null;
     restoreTarget = null;
@@ -1351,6 +1390,7 @@ export const scrollClient = `
    * leave the viewport somewhere else). No-op once the user has scrolled.
    */
   function reassert() {
+    if (pendingWheelY) { flushWheelScroll(); }
     if (!container || gestureHeld()) { return; }
     if (restoreTarget === null && !pendingBottom) { return; }
     var top;

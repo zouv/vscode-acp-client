@@ -35,6 +35,7 @@ export const railClient = `
   var needMeasure = false;
   var activeIndex = -1;
   var lastTransform = null;
+  var tickQueued = false;
 
   // [CUSTOM- Layout-change observation.
   //
@@ -393,7 +394,14 @@ export const railClient = `
     trackEl.addEventListener('click', onClick);
     trackEl.addEventListener('keydown', onKeyDown);
     // Own scroll listener: it only flags work; all reads happen in the rAF pass.
-    messagesEl.addEventListener('scroll', function () { NS.dom.schedule(tick); });
+    messagesEl.addEventListener('scroll', function () {
+      if (tickQueued) { return; }
+      tickQueued = true;
+      NS.dom.schedule(function () {
+        tickQueued = false;
+        tick();
+      });
+    });
     window.addEventListener('resize', reflow);
     railEl.hidden = true;
     // [CUSTOM- See onResize. Chromium in a webview always has this;

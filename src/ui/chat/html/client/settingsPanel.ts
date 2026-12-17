@@ -57,10 +57,28 @@ export const settingsPanelClient = `
     AltGraph: true, OSLeft: true, OSRight: true
   };
 
+  function T(text, vars) {
+    if (NS.i18n && NS.i18n.t) { return NS.i18n.t(text, vars); }
+    if (typeof text !== 'string' || !vars) { return text; }
+    var out = text;
+    for (var key in vars) {
+      if (Object.prototype.hasOwnProperty.call(vars, key)) {
+        out = out.split('{' + key + '}').join(String(vars[key]));
+      }
+    }
+    return out;
+  }
+
+  /** 设置面板的所有文本都经这里创建：英文原文按共享词典翻成当前语言（默认英文原样返回）。 */
+  function el(tag, cls, text) {
+    return NS.dom.el(tag, cls, text === undefined ? undefined : T(text));
+  }
+
   function isOpen() { return !!overlay && overlay.hidden === false; }
 
   function open() {
     if (!overlay) { return; }
+    applyStaticLabels();
     overlay.hidden = false;
     NS.bridge.post({ type: 'getSettings' });
     renderNav();
@@ -96,7 +114,8 @@ export const settingsPanelClient = `
     if (gear && gear.focus) { gear.focus(); }
   }
 
-  function setItems(next) {
+  function setItems(next, language) {
+    if (language !== undefined && NS.i18n) { NS.i18n.setLanguage(language); }
     // 宿主重渲染 = 设置面板的权威状态变了：先收掉录制，避免旧按钮被换掉后还留下
     // 一个没有 UI 的"幽灵录制"。用户提交新键位前已经主动退出录制，二者不会打架。
     if (recording) { stopRecording(false); }
@@ -121,7 +140,7 @@ export const settingsPanelClient = `
     items = next || [];
     var groups = groupsWithItems();
     if (groups.indexOf(active) < 0) { active = groups[0] || 'general'; }
-    if (isOpen()) { renderNav(); renderBody(); }
+    if (isOpen()) { applyStaticLabels(); renderNav(); renderBody(); }
   }
 
   function groupsWithItems() {
@@ -142,9 +161,28 @@ export const settingsPanelClient = `
 
   function groupLabel(id) {
     for (var i = 0; i < GROUPS.length; i++) {
-      if (GROUPS[i].id === id) { return GROUPS[i].label; }
+      if (GROUPS[i].id === id) { return T(GROUPS[i].label); }
     }
     return id;
+  }
+
+  /** 静态骨架里的标题 / 无障碍文案也跟着语言走。 */
+  function applyStaticLabels() {
+    var panel = NS.dom.qs('settingsPanel');
+    if (panel && panel.setAttribute) { panel.setAttribute('aria-label', T('Settings')); }
+    var title = panel && panel.querySelector ? panel.querySelector('.settings-title') : null;
+    if (title) { title.textContent = T('Settings'); }
+    if (closeBtn) {
+      closeBtn.title = T('Close settings');
+      closeBtn.setAttribute('aria-label', T('Close settings'));
+    }
+    var subPanel = NS.dom.qs('settingsSubPanel');
+    if (subPanel && subPanel.setAttribute) { subPanel.setAttribute('aria-label', T('Settings editor')); }
+    if (subClose) {
+      subClose.title = T('Close');
+      subClose.setAttribute('aria-label', T('Close'));
+    }
+    if (gear) { gear.setAttribute('aria-label', T('Settings')); }
   }
 
   function renderNav() {
@@ -153,7 +191,7 @@ export const settingsPanelClient = `
     var groups = groupsWithItems();
     for (var i = 0; i < groups.length; i++) {
       var id = groups[i];
-      var btn = NS.dom.el('button', 'settings-tab' + (id === active ? ' active' : ''), groupLabel(id));
+      var btn = el('button', 'settings-tab' + (id === active ? ' active' : ''), groupLabel(id));
       btn.type = 'button';
       btn.setAttribute('role', 'tab');
       btn.setAttribute('aria-selected', id === active ? 'true' : 'false');
@@ -173,7 +211,7 @@ export const settingsPanelClient = `
     NS.dom.clear(bodyEl);
     rowWarnings = {};
     if (active === 'shortcuts') {
-      bodyEl.appendChild(NS.dom.el('div', 'settings-group-note',
+      bodyEl.appendChild(el('div', 'settings-group-note',
         'Bindings use physical key positions, so on non-QWERTY layouts the recorded letter can differ from the printed key. On macOS, Option combinations (including the Alt+E/I/N defaults) can be intercepted as special-character input; rebind them if needed. Click a binding and press the new combination; Escape cancels.'));
     }
     var list = itemsFor(active);
@@ -183,19 +221,19 @@ export const settingsPanelClient = `
   }
 
   function renderRow(item) {
-    var row = NS.dom.el('div', 'settings-row' + (item.indent ? ' indent' : ''));
-    var text = NS.dom.el('div', 'settings-text');
-    var title = NS.dom.el('div', 'settings-label-row');
-    title.appendChild(NS.dom.el('div', 'settings-label', item.label || item.key));
+    var row = el('div', 'settings-row' + (item.indent ? ' indent' : ''));
+    var text = el('div', 'settings-text');
+    var title = el('div', 'settings-label-row');
+    title.appendChild(el('div', 'settings-label', item.label || item.key));
     var scope = renderScope(item);
     if (scope) { title.appendChild(scope); }
     text.appendChild(title);
-    if (item.description) { text.appendChild(NS.dom.el('div', 'settings-desc', item.description)); }
+    if (item.description) { text.appendChild(el('div', 'settings-desc', item.description)); }
     var override = overrideText(item);
     if (override) {
-      var line = NS.dom.el('div', 'settings-override');
-      line.appendChild(NS.dom.el('span', '', override));
-      var inspect = NS.dom.el('button', 'settings-link', 'Inspect');
+      var line = el('div', 'settings-override');
+      line.appendChild(el('span', '', override));
+      var inspect = el('button', 'settings-link', 'Inspect');
       inspect.type = 'button';
       inspect.addEventListener('click', function () { openInspect(item); });
       line.appendChild(inspect);
@@ -205,14 +243,14 @@ export const settingsPanelClient = `
     if (item.type === 'models' || item.type === 'providers' || item.type === 'json') {
       var valueList = Object.prototype.toString.call(item.value) === '[object Array]' ? item.value : [];
       var summary = item.type === 'json'
-        ? 'JSON object'
+        ? T('JSON object')
         : item.type === 'providers'
-          ? valueList.length + ' provider(s)'
-          : valueList.length + ' model(s)';
-      text.appendChild(NS.dom.el('div', 'settings-desc settings-summary', summary));
+          ? T('{n} provider(s)', { n: valueList.length })
+          : T('{n} model(s)', { n: valueList.length });
+      text.appendChild(el('div', 'settings-desc settings-summary', summary));
     }
     var warningText = localWarnings[item.key] || item.warning || '';
-    var warningEl = NS.dom.el('div', 'settings-warning', warningText);
+    var warningEl = el('div', 'settings-warning', warningText);
     warningEl.hidden = !warningText;
     rowWarnings[item.key] = warningEl;
     text.appendChild(warningEl);
@@ -239,10 +277,10 @@ export const settingsPanelClient = `
       cls = 'ide';
     }
     if (!label) { return null; }
-    var chip = NS.dom.el('button', 'settings-scope settings-scope-' + cls, label);
+    var chip = el('button', 'settings-scope settings-scope-' + cls, label);
     chip.type = 'button';
-    chip.title = 'Where this value comes from';
-    chip.setAttribute('aria-label', 'Where this value comes from');
+    chip.title = T('Where this value comes from');
+    chip.setAttribute('aria-label', T('Where this value comes from'));
     chip.addEventListener('click', function () { openInspect(item); });
     return chip;
   }
@@ -264,9 +302,9 @@ export const settingsPanelClient = `
   }
 
   function inspectValue(value) {
-    if (value === undefined) { return 'not set'; }
-    if (Object.prototype.toString.call(value) === '[object Array]') { return value.length + ' item(s)'; }
-    if (value && typeof value === 'object') { return 'JSON object'; }
+    if (value === undefined) { return T('not set'); }
+    if (Object.prototype.toString.call(value) === '[object Array]') { return T('{n} item(s)', { n: value.length }); }
+    if (value && typeof value === 'object') { return T('JSON object'); }
     if (typeof value === 'boolean') { return value ? 'true' : 'false'; }
     return String(value);
   }
@@ -295,14 +333,14 @@ export const settingsPanelClient = `
   }
 
   function inspectRow(item, layer, source) {
-    var row = NS.dom.el('div',
+    var row = el('div',
       'settings-inspect-row' + (layer.layer === source.effective ? ' active' : ''));
-    row.appendChild(NS.dom.el('div', 'settings-inspect-layer', layerTitle(layer.layer)));
-    row.appendChild(NS.dom.el('div', 'settings-inspect-file', layerFile(layer)));
-    row.appendChild(NS.dom.el('div', 'settings-inspect-value', inspectValue(layer.value)));
-    var actions = NS.dom.el('div', 'settings-inspect-actions');
+    row.appendChild(el('div', 'settings-inspect-layer', layerTitle(layer.layer)));
+    row.appendChild(el('div', 'settings-inspect-file', layerFile(layer)));
+    row.appendChild(el('div', 'settings-inspect-value', inspectValue(layer.value)));
+    var actions = el('div', 'settings-inspect-actions');
     if (layer.layer !== 'default') {
-      var open = NS.dom.el('button', 'settings-link', 'Open');
+      var open = el('button', 'settings-link', 'Open');
       open.type = 'button';
       (function (target) {
         open.addEventListener('click', function () {
@@ -312,7 +350,7 @@ export const settingsPanelClient = `
       actions.appendChild(open);
     }
     if (layer.layer !== 'default' && layer.value !== undefined) {
-      var remove = NS.dom.el('button', 'settings-link', 'Remove');
+      var remove = el('button', 'settings-link', 'Remove');
       remove.type = 'button';
       (function (target) {
         remove.addEventListener('click', function () {
@@ -332,24 +370,24 @@ export const settingsPanelClient = `
   function openInspect(item) {
     if (!subOverlay || !subBody) { return; }
     modelCommit = null;
-    if (subTitle) { subTitle.textContent = 'Where this value comes from'; }
+    if (subTitle) { subTitle.textContent = T('Where this value comes from'); }
     NS.dom.clear(subBody);
-    var editor = NS.dom.el('div', 'settings-editor');
-    editor.appendChild(NS.dom.el('div', 'settings-editor-intro', item.label || item.key));
+    var editor = el('div', 'settings-editor');
+    editor.appendChild(el('div', 'settings-editor-intro', item.label || item.key));
     var source = item.source;
     if (!source) {
-      editor.appendChild(NS.dom.el('div', 'settings-inspect-note',
+      editor.appendChild(el('div', 'settings-inspect-note',
         'This is a panel preference for this IDE. It lives in the extension global state, so another IDE (Insiders / VSCodium) has its own copy.'));
     } else {
-      var table = NS.dom.el('div', 'settings-inspect');
+      var table = el('div', 'settings-inspect');
       for (var i = 0; i < source.layers.length; i++) {
         table.appendChild(inspectRow(item, source.layers[i], source));
       }
       editor.appendChild(table);
-      editor.appendChild(NS.dom.el('div', 'settings-inspect-note',
-        'Edits are written to: ' + writeTargetText(source.writeTarget) + '.'));
+      editor.appendChild(el('div', 'settings-inspect-note',
+        T('Edits are written to: {target}.', { target: T(writeTargetText(source.writeTarget)) })));
       if (item.scope === 'global' && source.effective !== 'global') {
-        var make = NS.dom.el('button', 'settings-action settings-inspect-promote',
+        var make = el('button', 'settings-action settings-inspect-promote',
           'Make this the default for all IDEs');
         make.type = 'button';
         make.addEventListener('click', function () {
@@ -359,8 +397,8 @@ export const settingsPanelClient = `
         editor.appendChild(make);
       }
     }
-    var footer = NS.dom.el('div', 'settings-editor-footer');
-    var done = NS.dom.el('button', 'settings-action', 'Done');
+    var footer = el('div', 'settings-editor-footer');
+    var done = el('button', 'settings-action', 'Done');
     done.type = 'button';
     done.addEventListener('click', closeEditor);
     footer.appendChild(done);
@@ -396,7 +434,10 @@ export const settingsPanelClient = `
   }
 
   function shortcutAria(item) {
-    return (item.label || item.key) + ': ' + displayShortcut(item.value) + '. Click to record.';
+    return T('{label}: {shortcut}. Click to record.', {
+      label: item.label || item.key,
+      shortcut: displayShortcut(item.value),
+    });
   }
 
   function shortcutButtonClass(value, isRecording) {
@@ -438,10 +479,10 @@ export const settingsPanelClient = `
 
   function setWarning(key, text) {
     localWarnings[key] = text || '';
-    var el = rowWarnings[key];
-    if (el) {
-      el.textContent = text || '';
-      el.hidden = !text;
+    var warningNode = rowWarnings[key];
+    if (warningNode) {
+      warningNode.textContent = T(text || '');
+      warningNode.hidden = !text;
     }
   }
 
@@ -460,10 +501,10 @@ export const settingsPanelClient = `
     setWarning(item.key, '');
     recording = { key: item.key, item: item, button: button, onBlur: null };
     button.className = shortcutButtonClass(item.value, true);
-    button.textContent = 'Press keys\\u2026';
+    button.textContent = T('Press keys\\u2026');
     button.setAttribute('aria-pressed', 'true');
     button.setAttribute('aria-label',
-      'Recording shortcut. Press a key combination; Escape cancels.');
+      T('Recording shortcut. Press a key combination; Escape cancels.'));
     var onBlur = function () {
       if (recording && recording.button === button) { cancelRecording(false); }
     };
@@ -531,8 +572,10 @@ export const settingsPanelClient = `
     }
     var conflict = conflictingItem(recording.key, value);
     if (conflict) {
-      setWarning(recording.key, '"' + displayShortcut(value) + '" is already used by "'
-        + (conflict.label || conflict.key) + '". Choose another combination.');
+      setWarning(recording.key, T('"{binding}" is already used by "{label}". Choose another combination.', {
+        binding: displayShortcut(value),
+        label: conflict.label || conflict.key,
+      }));
       return;
     }
     var rec = recording;
@@ -543,9 +586,9 @@ export const settingsPanelClient = `
 
   function renderShortcutControl(item, wrap) {
     wrap.className += ' settings-shortcut-control';
-    var record = NS.dom.el('button', shortcutButtonClass(item.value, false), displayShortcut(item.value));
+    var record = el('button', shortcutButtonClass(item.value, false), displayShortcut(item.value));
     record.type = 'button';
-    record.title = 'Click to record a new shortcut. Escape cancels.';
+    record.title = T('Click to record a new shortcut. Escape cancels.');
     record.setAttribute('aria-label', shortcutAria(item));
     record.addEventListener('click', function () {
       if (recording && recording.key === item.key) { cancelRecording(true); return; }
@@ -553,18 +596,18 @@ export const settingsPanelClient = `
     });
     wrap.appendChild(record);
 
-    var reset = NS.dom.el('button', 'settings-link settings-shortcut-reset', 'Reset');
+    var reset = el('button', 'settings-link settings-shortcut-reset', 'Reset');
     reset.type = 'button';
-    reset.title = 'Restore the default shortcut';
+    reset.title = T('Restore the default shortcut');
     reset.addEventListener('click', function () {
       setWarning(item.key, '');
       send(item.key, 'default');
     });
     wrap.appendChild(reset);
 
-    var disable = NS.dom.el('button', 'settings-link settings-shortcut-disable', 'Disable');
+    var disable = el('button', 'settings-link settings-shortcut-disable', 'Disable');
     disable.type = 'button';
-    disable.title = 'Disable this shortcut';
+    disable.title = T('Disable this shortcut');
     disable.addEventListener('click', function () {
       setWarning(item.key, '');
       send(item.key, null);
@@ -575,12 +618,12 @@ export const settingsPanelClient = `
   }
 
   function renderControl(item) {
-    var wrap = NS.dom.el('div', 'settings-control');
+    var wrap = el('div', 'settings-control');
     if (item.type === 'shortcut') {
       return renderShortcutControl(item, wrap);
     }
     if (item.type === 'boolean') {
-      var box = NS.dom.el('input', 'settings-check');
+      var box = el('input', 'settings-check');
       box.type = 'checkbox';
       box.checked = item.value === true;
       box.addEventListener('change', function () { send(item.key, box.checked === true); });
@@ -588,10 +631,10 @@ export const settingsPanelClient = `
       return wrap;
     }
     if (item.type === 'select') {
-      var select = NS.dom.el('select', 'settings-select');
+      var select = el('select', 'settings-select');
       var options = item.options || [];
       for (var i = 0; i < options.length; i++) {
-        var opt = NS.dom.el('option', '', options[i].label);
+        var opt = el('option', '', options[i].label);
         opt.setAttribute('value', String(options[i].value));
         if (String(options[i].value) === String(item.value)) { opt.selected = true; }
         select.appendChild(opt);
@@ -601,7 +644,7 @@ export const settingsPanelClient = `
       return wrap;
     }
     if (item.type === 'number') {
-      var num = NS.dom.el('input', 'settings-number');
+      var num = el('input', 'settings-number');
       num.type = 'number';
       // 大纲宽度 160–480；自动展开的限高 0（不限）–2000；其余行由宿主给范围。
       var outlineWidth = item.key === 'panel.outlineWidth';
@@ -621,14 +664,14 @@ export const settingsPanelClient = `
       return wrap;
     }
     if (item.type === 'text') {
-      var input = NS.dom.el('input', 'settings-text-input');
+      var input = el('input', 'settings-text-input');
       input.type = 'text';
       input.value = String(item.value === undefined || item.value === null ? '' : item.value);
       input.addEventListener('change', function () { send(item.key, input.value); });
       wrap.appendChild(input);
       // [CUSTOM- 目录类文本项给一个系统目录选择器（2026-10-21）。
       if (item.key === 'vac.defaultWorkingDirectory') {
-        var browse = NS.dom.el('button', 'settings-action', 'Browse\\u2026');
+        var browse = el('button', 'settings-action', 'Browse\\u2026');
         browse.type = 'button';
         browse.addEventListener('click', function () {
           NS.bridge.post({ type: 'settingAction', action: 'pickDefaultWorkingDirectory' });
@@ -640,15 +683,15 @@ export const settingsPanelClient = `
     if (item.type === 'json' || item.type === 'models' || item.type === 'providers') {
       // [CUSTOM- 编辑器单独弹子面板（2026-10-21）：模型一多，内联列表会把主面板撑爆。
       // 摘要已放在文字列，这里只留按钮，右缘与其它控件对齐。
-      var edit = NS.dom.el('button', 'settings-action', 'Edit\\u2026');
+      var edit = el('button', 'settings-action', 'Edit\\u2026');
       edit.type = 'button';
       edit.addEventListener('click', function () { openEditor(item); });
       wrap.appendChild(edit);
       return wrap;
     }
     if (item.type === 'action') {
-      var label = item.actionLabel || 'Run';
-      var button = NS.dom.el('button', 'settings-action', label);
+      var label = T(item.actionLabel || 'Run');
+      var button = el('button', 'settings-action', label);
       button.type = 'button';
       button.addEventListener('click', function (event) {
         var send = function () {
@@ -657,7 +700,7 @@ export const settingsPanelClient = `
         // [CUSTOM-20261029] 破坏性动作（清缓存 / 重置偏好）先问一句；问在面板内，
         // 不用宿主 modal（它会挡住整个 IDE）。
         if (item.confirm && NS.popover && NS.popover.confirm && NS.popover.confirm({
-          message: item.confirm,
+          message: T(item.confirm),
           confirmLabel: label,
           danger: true,
           anchor: button,
@@ -670,23 +713,23 @@ export const settingsPanelClient = `
       return wrap;
     }
     // info：只读值
-    wrap.appendChild(NS.dom.el('span', 'settings-value',
+    wrap.appendChild(el('span', 'settings-value',
       item.value === undefined || item.value === null ? '\\u2014' : String(item.value)));
     return wrap;
   }
 
   /** 自定义模型列表的一行：拖拽手柄 / id / 显示名 / 描述 / 删除。 */
   function modelRow(model) {
-    var row = NS.dom.el('div', 'settings-model-row');
-    var drag = NS.dom.el('span', 'settings-model-drag');
+    var row = el('div', 'settings-model-row');
+    var drag = el('span', 'settings-model-drag');
     // [CUSTOM- 拖拽手柄是 2 × 3 个圆点（SVG）；没有图标模块时退回同样的盲文点阵。
     var grip = NS.icons && NS.icons.icon ? NS.icons.icon('drag', 'settings-model-drag-icon') : null;
     if (grip) { drag.appendChild(grip); } else { drag.textContent = '\\u283f'; }
-    drag.title = 'Drag to reorder (or focus and press arrow up / down)';
+    drag.title = T('Drag to reorder (or focus and press arrow up / down)');
     drag.setAttribute('draggable', 'true');
     drag.setAttribute('tabindex', '0');
     drag.setAttribute('role', 'button');
-    drag.setAttribute('aria-label', 'Reorder model');
+    drag.setAttribute('aria-label', T('Reorder model'));
     drag.addEventListener('dragstart', function (event) {
       modelDragRow = row;
       row.className += ' dragging';
@@ -709,21 +752,21 @@ export const settingsPanelClient = `
       if (event.preventDefault) { event.preventDefault(); }
       moveModelRow(row, delta);
     });
-    var id = NS.dom.el('input', 'settings-text-input settings-model-id');
+    var id = el('input', 'settings-text-input settings-model-id');
     id.type = 'text';
-    id.placeholder = 'model id';
+    id.placeholder = T('model id');
     id.value = model && model.modelId ? String(model.modelId) : '';
-    var name = NS.dom.el('input', 'settings-text-input settings-model-name');
+    var name = el('input', 'settings-text-input settings-model-name');
     name.type = 'text';
-    name.placeholder = 'display name';
+    name.placeholder = T('display name');
     name.value = model && model.name ? String(model.name) : '';
-    var desc = NS.dom.el('input', 'settings-text-input settings-model-desc');
+    var desc = el('input', 'settings-text-input settings-model-desc');
     desc.type = 'text';
-    desc.placeholder = 'description (optional)';
+    desc.placeholder = T('description (optional)');
     desc.value = model && model.description ? String(model.description) : '';
-    var remove = NS.dom.el('button', 'settings-model-remove', '\\u00d7');
+    var remove = el('button', 'settings-model-remove', '\\u00d7');
     remove.type = 'button';
-    remove.title = 'Remove';
+    remove.title = T('Remove');
     var changed = function () {
       queueModelCommit(false);
     };
@@ -819,8 +862,11 @@ export const settingsPanelClient = `
     var index = -1;
     for (var i = 0; i < rows.length; i++) { if (rows[i] === row) { index = i; break; } }
     if (index < 0) { return; }
-    m.announceEl.textContent = 'Moved model "' + modelAnnounceName(row)
-      + '" to position ' + (index + 1) + ' of ' + rows.length + '.';
+    m.announceEl.textContent = T('Moved model "{name}" to position {index} of {total}.', {
+      name: modelAnnounceName(row),
+      index: index + 1,
+      total: rows.length,
+    });
   }
 
   function dropTargetRow(list, y) {
@@ -898,19 +944,19 @@ export const settingsPanelClient = `
   function setModelStatus(kind, text) {
     var m = modelCommit;
     if (!m || !m.statusEl) { return; }
-    var el = m.statusEl;
-    NS.dom.clear(el);
-    el.className = 'settings-model-status' + (kind ? ' ' + kind : '');
-    el.hidden = !text;
+    var statusNode = m.statusEl;
+    NS.dom.clear(statusNode);
+    statusNode.className = 'settings-model-status' + (kind ? ' ' + kind : '');
+    statusNode.hidden = !text;
     if (!text) { return; }
-    el.appendChild(NS.dom.el('div', 'settings-model-status-text', text));
+    statusNode.appendChild(el('div', 'settings-model-status-text', text));
     var actions = null;
     var action = function (label, handler) {
       if (!actions) {
-        actions = NS.dom.el('div', 'settings-model-status-actions');
-        el.appendChild(actions);
+        actions = el('div', 'settings-model-status-actions');
+        statusNode.appendChild(actions);
       }
-      var button = NS.dom.el('button', 'settings-link', label);
+      var button = el('button', 'settings-link', label);
       button.type = 'button';
       button.addEventListener('click', function (event) { handler(event); });
       actions.appendChild(button);
@@ -980,12 +1026,12 @@ export const settingsPanelClient = `
         ? sync.baseline
         : JSON.stringify(sync.models || []);
       setModelStatus('conflict',
-        (sync.message || 'Custom models changed elsewhere.')
-        + ' Reload the current list or overwrite it with your changes.');
+        T(sync.message || 'Custom models changed elsewhere.')
+        + ' ' + T('Reload the current list or overwrite it with your changes.'));
       return;
     }
-    m.error = sync.message || 'Could not save custom models.';
-    setModelStatus('error', 'Could not save custom models: ' + m.error);
+    m.error = sync.message || T('Could not save custom models.');
+    setModelStatus('error', T('Could not save custom models: {error}', { error: m.error }));
   }
 
   function reloadModelConflict() {
@@ -1039,13 +1085,13 @@ export const settingsPanelClient = `
       if (onDone) { onDone(); }
     };
     if (!dirty) { finish(); return; }
-    var message = 'Discard your unsaved custom model changes?';
+    var message = T('Discard your unsaved custom model changes?');
     if (NS.popover && typeof NS.popover.confirm === 'function') {
       // 返回值只表示"确认框是否已被展示"；真正的丢弃只发生在 onConfirm。
       // 展示失败/被拒绝时必须保留草稿，不能落到 finish()。
       NS.popover.confirm({
         message: message,
-        confirmLabel: 'Discard',
+        confirmLabel: T('Discard'),
         danger: true,
         onConfirm: finish
       });
@@ -1056,7 +1102,7 @@ export const settingsPanelClient = `
       return;
     }
     // 没有任何确认手段：保留草稿并说明原因，绝不清空用户输入。
-    setModelStatus('error', 'Could not show a discard confirmation. Your local changes were kept.');
+    setModelStatus('error', T('Could not show a discard confirmation. Your local changes were kept.'));
   }
 
   function maybeCloseEditor() {
@@ -1090,25 +1136,25 @@ export const settingsPanelClient = `
     providerCommit = null;
     modelDragRow = null;
     if (item.type === 'providers') { openProviderEditor(item); return; }
-    if (subTitle) { subTitle.textContent = item.label || item.key; }
+    if (subTitle) { subTitle.textContent = T(item.label || item.key); }
     NS.dom.clear(subBody);
-    var editor = NS.dom.el('div', 'settings-editor');
+    var editor = el('div', 'settings-editor');
     if (item.description) {
-      editor.appendChild(NS.dom.el('div', 'settings-editor-intro', item.description));
+      editor.appendChild(el('div', 'settings-editor-intro', item.description));
     }
     if (item.type === 'models') {
       // [CUSTOM- 表头 + 右对齐的动作（2026-10-21 排版调整）。
-      editor.appendChild(NS.dom.el('div', 'settings-editor-intro',
-        'Model id is sent to the agent; Alias is the label in the picker; Description is its subtitle and tooltip. The agent must support extra models, and new entries become available in newly created or restored sessions. Drag the handle to set the picker order (keyboard: focus it and press arrow up / down).'));
-      var head = NS.dom.el('div', 'settings-model-head');
-      head.appendChild(NS.dom.el('span', '', ''));
-      head.appendChild(NS.dom.el('span', '', 'Model id'));
-      head.appendChild(NS.dom.el('span', '', 'Alias'));
-      head.appendChild(NS.dom.el('span', '', 'Description'));
-      head.appendChild(NS.dom.el('span', '', ''));
+      editor.appendChild(el('div', 'settings-editor-intro',
+        'Model id is sent to the agent; Alias is the label in the picker; Description is its subtitle and tooltip. Requests are sent to the agent tool’s own configured base URL (not Model providers). The agent must support extra models, and new entries become available in newly created or restored sessions. Drag the handle to set the picker order (keyboard: focus it and press arrow up / down).'));
+      var head = el('div', 'settings-model-head');
+      head.appendChild(el('span', '', ''));
+      head.appendChild(el('span', '', 'Model id'));
+      head.appendChild(el('span', '', 'Alias'));
+      head.appendChild(el('span', '', 'Description'));
+      head.appendChild(el('span', '', ''));
       editor.appendChild(head);
 
-      var list = NS.dom.el('div', 'settings-models');
+      var list = el('div', 'settings-models');
       var rows = Object.prototype.toString.call(item.value) === '[object Array]' ? item.value : [];
       for (var m = 0; m < rows.length; m++) {
         list.appendChild(modelRow(rows[m]));
@@ -1116,13 +1162,13 @@ export const settingsPanelClient = `
       editor.appendChild(list);
       installModelDrag(list);
 
-      var statusEl = NS.dom.el('div', 'settings-model-status');
+      var statusEl = el('div', 'settings-model-status');
       statusEl.hidden = true;
       statusEl.setAttribute('role', 'status');
       statusEl.setAttribute('aria-live', 'polite');
       editor.appendChild(statusEl);
 
-      var announceEl = NS.dom.el('div', 'settings-model-announce');
+      var announceEl = el('div', 'settings-model-announce');
       announceEl.setAttribute('role', 'status');
       announceEl.setAttribute('aria-live', 'polite');
       editor.appendChild(announceEl);
@@ -1146,7 +1192,7 @@ export const settingsPanelClient = `
         closeAfterSave: false
       };
 
-      var add = NS.dom.el('button', 'settings-action settings-model-add', 'Add model');
+      var add = el('button', 'settings-action settings-model-add', 'Add model');
       add.type = 'button';
       add.addEventListener('click', function () {
         // 空行只存在于本地：一提交就会被宿主的 normalize 丢掉（那不是"新增失败"）。
@@ -1157,30 +1203,32 @@ export const settingsPanelClient = `
       });
       editor.appendChild(add);
 
-      var footer = NS.dom.el('div', 'settings-editor-footer');
-      var done = NS.dom.el('button', 'settings-action', 'Done');
+      var footer = el('div', 'settings-editor-footer');
+      var done = el('button', 'settings-action', 'Done');
       done.type = 'button';
       done.addEventListener('click', closeEditor);
       footer.appendChild(done);
       editor.appendChild(footer);
     } else {
-      var area = NS.dom.el('textarea', 'settings-json');
+      var area = el('textarea', 'settings-json');
       area.rows = 14;
       area.value = JSON.stringify(item.value === undefined ? {} : item.value, null, 2);
-      var error = NS.dom.el('div', 'settings-json-error');
+      var error = el('div', 'settings-json-error');
       error.hidden = true;
-      var actions = NS.dom.el('div', 'settings-editor-footer');
-      var cancel = NS.dom.el('button', 'settings-action', 'Cancel');
+      var actions = el('div', 'settings-editor-footer');
+      var cancel = el('button', 'settings-action', 'Cancel');
       cancel.type = 'button';
       cancel.addEventListener('click', closeEditor);
-      var save = NS.dom.el('button', 'settings-action', 'Save');
+      var save = el('button', 'settings-action', 'Save');
       save.type = 'button';
       save.addEventListener('click', function () {
         var parsed;
         try {
           parsed = JSON.parse(area.value);
         } catch (e) {
-          error.textContent = 'Invalid JSON: ' + (e && e.message ? e.message : 'parse error');
+          error.textContent = T('Invalid JSON: {error}', {
+            error: (e && e.message ? e.message : T('parse error')),
+          });
           error.hidden = false;
           return;
         }
@@ -1266,48 +1314,48 @@ export const settingsPanelClient = `
   // 值可含明文 key，只落跨 IDE 全局文件（宿主保证）；写入与模型列表同一套 CAS 回执。
 
   function providerCard(provider, keyStatus) {
-    var card = NS.dom.el('div', 'settings-provider-card');
+    var card = el('div', 'settings-provider-card');
     // 卡片没有 headers / env 的编辑控件：保存时原样带回去，别把 config.json 里手写的丢掉。
     card.vacProviderSource = provider && typeof provider === 'object' ? provider : {};
-    var head = NS.dom.el('div', 'settings-provider-head');
-    var name = NS.dom.el('input', 'settings-text-input settings-provider-name');
+    var head = el('div', 'settings-provider-head');
+    var name = el('input', 'settings-text-input settings-provider-name');
     name.type = 'text';
-    name.placeholder = 'Provider name';
+    name.placeholder = T('Provider name');
     name.value = provider && provider.name ? String(provider.name) : '';
     head.appendChild(name);
-    var remove = NS.dom.el('button', 'settings-model-remove', '\\u00d7');
+    var remove = el('button', 'settings-model-remove', '\\u00d7');
     remove.type = 'button';
-    remove.title = 'Remove provider';
+    remove.title = T('Remove provider');
     head.appendChild(remove);
     card.appendChild(head);
 
-    var fields = NS.dom.el('div', 'settings-provider-fields');
+    var fields = el('div', 'settings-provider-fields');
 
     function field(label, input) {
-      var wrap = NS.dom.el('label', 'settings-provider-field');
-      wrap.appendChild(NS.dom.el('span', 'settings-provider-field-label', label));
+      var wrap = el('label', 'settings-provider-field');
+      wrap.appendChild(el('span', 'settings-provider-field-label', label));
       wrap.appendChild(input);
       fields.appendChild(wrap);
       return input;
     }
 
-    var id = NS.dom.el('input', 'settings-text-input settings-provider-id');
+    var id = el('input', 'settings-text-input settings-provider-id');
     id.type = 'text';
     id.placeholder = 'deepseek';
     id.value = provider && provider.id ? String(provider.id) : '';
     field('Id', id);
 
-    var api = NS.dom.el('select', 'settings-select settings-provider-api');
+    var api = el('select', 'settings-select settings-provider-api');
     var apis = [{ value: 'anthropic', label: 'anthropic (Claude)' }, { value: 'openai', label: 'openai (Codex, Responses)' }];
     for (var a = 0; a < apis.length; a++) {
-      var opt = NS.dom.el('option', '', apis[a].label);
+      var opt = el('option', '', apis[a].label);
       opt.setAttribute('value', apis[a].value);
       if (provider && provider.apiType === apis[a].value) { opt.selected = true; }
       api.appendChild(opt);
     }
     field('API', api);
 
-    var base = NS.dom.el('input', 'settings-text-input settings-provider-base');
+    var base = el('input', 'settings-text-input settings-provider-base');
     base.type = 'text';
     base.placeholder = 'https://api.example.com';
     base.value = provider && provider.baseUrl ? String(provider.baseUrl) : '';
@@ -1315,30 +1363,30 @@ export const settingsPanelClient = `
 
     // [CUSTOM- 同一个网关往往同时提供 Anthropic 与 OpenAI 两种兼容端点：一份配置里
     // 补上另一协议的地址（可选），Claude 与 Codex 就能共用同一个 key 与模型表。
-    var anthropicBase = NS.dom.el('input', 'settings-text-input settings-provider-anthropic-base');
+    var anthropicBase = el('input', 'settings-text-input settings-provider-anthropic-base');
     anthropicBase.type = 'text';
     anthropicBase.placeholder = 'https://api.example.com/anthropic';
     anthropicBase.value = provider && provider.anthropicBaseUrl ? String(provider.anthropicBaseUrl) : '';
     field('Anthropic base URL (optional)', anthropicBase);
 
-    var openaiBase = NS.dom.el('input', 'settings-text-input settings-provider-openai-base');
+    var openaiBase = el('input', 'settings-text-input settings-provider-openai-base');
     openaiBase.type = 'text';
     openaiBase.placeholder = 'https://api.example.com/v1';
     openaiBase.value = provider && provider.openaiBaseUrl ? String(provider.openaiBaseUrl) : '';
     field('OpenAI base URL (optional)', openaiBase);
 
-    var key = NS.dom.el('input', 'settings-text-input settings-provider-key');
+    var key = el('input', 'settings-text-input settings-provider-key');
     key.type = 'password';
-    key.placeholder = 'API key (plain text, stored in ~/.vac/config.json)';
+    key.placeholder = T('API key (plain text, stored in ~/.vac/config.json)');
     key.value = provider && provider.apiKey ? String(provider.apiKey) : '';
     // [CUSTOM- 密钥框默认掩码，右侧一颗"眼睛"按钮切换明文查看。
-    var keyWrap = NS.dom.el('div', 'settings-secret');
+    var keyWrap = el('div', 'settings-secret');
     keyWrap.appendChild(key);
-    var reveal = NS.dom.el('button', 'settings-secret-toggle');
+    var reveal = el('button', 'settings-secret-toggle');
     reveal.type = 'button';
     reveal.setAttribute('aria-pressed', 'false');
-    reveal.title = 'Show key';
-    reveal.setAttribute('aria-label', 'Show key');
+    reveal.title = T('Show key');
+    reveal.setAttribute('aria-label', T('Show key'));
     var eye = NS.icons && NS.icons.icon ? NS.icons.icon('eye', 'settings-secret-icon') : null;
     if (eye) { reveal.appendChild(eye); } else { reveal.textContent = '\u25c9'; }
     reveal.addEventListener('click', function (event) {
@@ -1346,44 +1394,44 @@ export const settingsPanelClient = `
       var show = key.type === 'password';
       key.type = show ? 'text' : 'password';
       reveal.setAttribute('aria-pressed', show ? 'true' : 'false');
-      reveal.title = show ? 'Hide key' : 'Show key';
-      reveal.setAttribute('aria-label', show ? 'Hide key' : 'Show key');
+      reveal.title = T(show ? 'Hide key' : 'Show key');
+      reveal.setAttribute('aria-label', T(show ? 'Hide key' : 'Show key'));
       reveal.className = 'settings-secret-toggle' + (show ? ' on' : '');
     });
     keyWrap.appendChild(reveal);
     field('API key', keyWrap);
 
-    var keyEnv = NS.dom.el('input', 'settings-text-input settings-provider-keyenv');
+    var keyEnv = el('input', 'settings-text-input settings-provider-keyenv');
     keyEnv.type = 'text';
-    keyEnv.placeholder = 'or environment variable name';
+    keyEnv.placeholder = T('or environment variable name');
     keyEnv.value = provider && provider.apiKeyEnv ? String(provider.apiKeyEnv) : '';
     field('Key env', keyEnv);
 
     card.appendChild(fields);
 
     if (keyStatus && keyStatus !== 'plain' && keyStatus !== 'none') {
-      var hint = NS.dom.el('div', 'settings-provider-hint',
+      var hint = el('div', 'settings-provider-hint',
         keyStatus === 'env'
           ? 'Key taken from the environment variable (resolved).'
           : 'Environment variable is not set in the VS Code process — the agent will start without a key.');
       card.appendChild(hint);
     }
 
-    var modelsHead = NS.dom.el('div', 'settings-model-head');
-    modelsHead.appendChild(NS.dom.el('span', '', ''));
-    modelsHead.appendChild(NS.dom.el('span', '', 'Model id'));
-    modelsHead.appendChild(NS.dom.el('span', '', 'Alias'));
-    modelsHead.appendChild(NS.dom.el('span', '', 'Description'));
-    modelsHead.appendChild(NS.dom.el('span', '', ''));
+    var modelsHead = el('div', 'settings-model-head');
+    modelsHead.appendChild(el('span', '', ''));
+    modelsHead.appendChild(el('span', '', 'Model id'));
+    modelsHead.appendChild(el('span', '', 'Alias'));
+    modelsHead.appendChild(el('span', '', 'Description'));
+    modelsHead.appendChild(el('span', '', ''));
     card.appendChild(modelsHead);
 
-    var list = NS.dom.el('div', 'settings-models');
+    var list = el('div', 'settings-models');
     var models = provider && Object.prototype.toString.call(provider.models) === '[object Array]' ? provider.models : [];
     for (var m = 0; m < models.length; m++) { list.appendChild(modelRow(models[m])); }
     card.appendChild(list);
     installModelDrag(list);
 
-    var add = NS.dom.el('button', 'settings-action settings-model-add', 'Add model');
+    var add = el('button', 'settings-action settings-model-add', 'Add model');
     add.type = 'button';
     add.addEventListener('click', function () {
       var row = modelRow({ modelId: '', name: '', description: '' });
@@ -1449,19 +1497,19 @@ export const settingsPanelClient = `
   function setProviderStatus(kind, text) {
     var p = providerCommit;
     if (!p || !p.statusEl) { return; }
-    var el = p.statusEl;
-    NS.dom.clear(el);
-    el.className = 'settings-model-status' + (kind ? ' ' + kind : '');
-    el.hidden = !text;
+    var statusNode = p.statusEl;
+    NS.dom.clear(statusNode);
+    statusNode.className = 'settings-model-status' + (kind ? ' ' + kind : '');
+    statusNode.hidden = !text;
     if (!text) { return; }
-    el.appendChild(NS.dom.el('div', 'settings-model-status-text', text));
+    statusNode.appendChild(el('div', 'settings-model-status-text', text));
     var actions = null;
     var action = function (label, handler) {
       if (!actions) {
-        actions = NS.dom.el('div', 'settings-model-status-actions');
-        el.appendChild(actions);
+        actions = el('div', 'settings-model-status-actions');
+        statusNode.appendChild(actions);
       }
-      var button = NS.dom.el('button', 'settings-link', label);
+      var button = el('button', 'settings-link', label);
       button.type = 'button';
       button.addEventListener('click', function (event) { handler(event); });
       actions.appendChild(button);
@@ -1544,9 +1592,7 @@ export const settingsPanelClient = `
       flushProviderCommit();
       maybeCloseProviderEditor();
       if (dropped > 0 && providerCommit === p && p.inFlight === null && !p.pending) {
-        setProviderStatus('warn', 'Saved. ' + dropped + ' provider(s) were not saved — ids must be '
-          + 'unique per protocol (one anthropic and one openai entry may share an id), and the base '
-          + 'URL must be an http(s) address.');
+        setProviderStatus('warn', T('Saved. {n} provider(s) were not saved — ids must be unique per protocol (one anthropic and one openai entry may share an id), and the base URL must be an http(s) address.', { n: dropped }));
       }
       return;
     }
@@ -1555,12 +1601,12 @@ export const settingsPanelClient = `
       p.conflictProviders = Object.prototype.toString.call(sync.providers) === '[object Array]' ? sync.providers : [];
       p.conflictBaseline = typeof sync.baseline === 'string' ? sync.baseline : '';
       setProviderStatus('conflict',
-        (sync.message || 'Model providers changed elsewhere.')
-        + ' Reload the current list or overwrite it with your changes.');
+        T(sync.message || 'Model providers changed elsewhere.')
+        + ' ' + T('Reload the current list or overwrite it with your changes.'));
       return;
     }
-    p.error = sync.message || 'Could not save model providers.';
-    setProviderStatus('error', 'Could not save model providers: ' + p.error);
+    p.error = sync.message || T('Could not save model providers.');
+    setProviderStatus('error', T('Could not save model providers: {error}', { error: p.error }));
   }
 
   function renderProviderCards(value) {
@@ -1622,11 +1668,11 @@ export const settingsPanelClient = `
       if (onDone) { onDone(); }
     };
     if (!dirty) { finish(); return; }
-    var message = 'Discard your unsaved provider changes?';
+    var message = T('Discard your unsaved provider changes?');
     if (NS.popover && typeof NS.popover.confirm === 'function') {
       NS.popover.confirm({
         message: message,
-        confirmLabel: 'Discard',
+        confirmLabel: T('Discard'),
         danger: true,
         onConfirm: finish
       });
@@ -1636,7 +1682,7 @@ export const settingsPanelClient = `
       if (window.confirm(message)) { finish(); }
       return;
     }
-    setProviderStatus('error', 'Could not show a discard confirmation. Your local changes were kept.');
+    setProviderStatus('error', T('Could not show a discard confirmation. Your local changes were kept.'));
   }
 
   function maybeCloseProviderEditor() {
@@ -1657,15 +1703,15 @@ export const settingsPanelClient = `
     if (!subOverlay || !subBody) { return; }
     modelCommit = null;
     modelDragRow = null;
-    if (subTitle) { subTitle.textContent = item.label || item.key; }
+    if (subTitle) { subTitle.textContent = T(item.label || item.key); }
     NS.dom.clear(subBody);
-    var editor = NS.dom.el('div', 'settings-editor');
+    var editor = el('div', 'settings-editor');
     if (item.description) {
-      editor.appendChild(NS.dom.el('div', 'settings-editor-intro', item.description));
+      editor.appendChild(el('div', 'settings-editor-intro', item.description));
     }
-    var root = NS.dom.el('div', 'settings-providers');
+    var root = el('div', 'settings-providers');
     editor.appendChild(root);
-    var statusEl = NS.dom.el('div', 'settings-model-status');
+    var statusEl = el('div', 'settings-model-status');
     statusEl.hidden = true;
     statusEl.setAttribute('role', 'status');
     statusEl.setAttribute('aria-live', 'polite');
@@ -1690,7 +1736,7 @@ export const settingsPanelClient = `
     };
     renderProviderCards(item.value);
 
-    var add = NS.dom.el('button', 'settings-action settings-provider-add', 'Add provider');
+    var add = el('button', 'settings-action settings-provider-add', 'Add provider');
     add.type = 'button';
     add.addEventListener('click', function () {
       var card = providerCard({ id: '', name: '', apiType: 'anthropic', baseUrl: '', models: [] });
@@ -1700,8 +1746,8 @@ export const settingsPanelClient = `
     });
     editor.appendChild(add);
 
-    var footer = NS.dom.el('div', 'settings-editor-footer');
-    var done = NS.dom.el('button', 'settings-action', 'Done');
+    var footer = el('div', 'settings-editor-footer');
+    var done = el('button', 'settings-action', 'Done');
     done.type = 'button';
     done.addEventListener('click', closeEditor);
     footer.appendChild(done);
@@ -1727,7 +1773,7 @@ export const settingsPanelClient = `
       NS.dom.clear(gear);
       var glyph = NS.icons.icon('settings', 'btn-icon');
       if (glyph) { gear.appendChild(glyph); }
-      gear.setAttribute('aria-label', 'Settings');
+      gear.setAttribute('aria-label', T('Settings'));
     }
     if (gear) {
       gear.addEventListener('click', function () { if (isOpen()) { close(); } else { open(); } });

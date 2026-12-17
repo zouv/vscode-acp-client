@@ -171,8 +171,36 @@ export const stickyUserClient = `
    * 往回走遇到的第一个非候选者是本轮的边界：它之后的消息只会更低，就此收工。它的 natural
    * 同时就是前缀里最后那条的**上夹**，所以顺手带回去（多读一次 offsetTop，与 104 的开销相同）。
    */
-  function activePrefix(scrollTop) {
-    var items = userEntries();
+  // 可见性判据（见 visible()）：卡片 i 的底边 = min(TOP_GAP + h, natural[i+1] - CARD_GAP)，
+  // 所以它还在 KEEP_MARGIN 里当且仅当 natural[i+1] > CARD_GAP - KEEP_MARGIN。该阈值与
+  // 卡片高度无关，于是每条滚轮帧只需要二分找到边界附近的一两条，而不是从第一条用户消息
+  // 一路读 offsetTop 到当前视口（长会话里每帧 O(N) 次布局读）。
+  var VISIBLE_NEXT_MIN = CARD_GAP - KEEP_MARGIN;
+
+  function userNodeOf(item) {
+    return NS.transcriptView.node ? NS.transcriptView.node(item.id) : null;
+  }
+
+  function offsetAt(items, i) {
+    var node = userNodeOf(items[i]);
+    return node ? node.offsetTop : null;
+  }
+
+  /** 二分找第一条 offsetTop >= threshold（strict=false）或 > threshold（strict=true）。节点缺失返回 -1 走回退。 */
+  function lowerBoundOffset(items, threshold, strict) {
+    var lo = 0;
+    var hi = items.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      var top = offsetAt(items, mid);
+      if (top === null) { return -1; }
+      var hit = strict ? (top > threshold) : (top >= threshold);
+      if (hit) { hi = mid; } else { lo = mid + 1; }
+    }
+    return lo;
+  }
+
+  function activePrefixLinear(items, scrollTop) {
     var prefix = [];
     var follow = null;
     for (var i = 0; i < items.length; i++) {
@@ -181,6 +209,36 @@ export const stickyUserClient = `
       var natural = node.offsetTop - scrollTop;
       if (natural >= TOP_GAP) { follow = natural; break; }
       prefix.push({ id: items[i].id, node: node, natural: natural });
+    }
+    return { items: prefix, follow: follow };
+  }
+
+  function activePrefix(scrollTop) {
+    var items = userEntries();
+    if (items.length === 0) { return { items: [], follow: null }; }
+    var boundary = lowerBoundOffset(items, scrollTop + TOP_GAP, false);
+    if (boundary < 0) { return activePrefixLinear(items, scrollTop); }
+    if (boundary === 0) {
+      var firstNode = userNodeOf(items[0]);
+      if (!firstNode) { return activePrefixLinear(items, scrollTop); }
+      return { items: [], follow: firstNode.offsetTop - scrollTop };
+    }
+    var firstVisible = lowerBoundOffset(items, scrollTop + VISIBLE_NEXT_MIN, true);
+    if (firstVisible < 0) { return activePrefixLinear(items, scrollTop); }
+    var start = firstVisible - 1;
+    if (start < 0) { start = 0; }
+    if (start > boundary) { start = boundary; }
+    var prefix = [];
+    for (var k = start; k < boundary; k++) {
+      var node = userNodeOf(items[k]);
+      if (!node) { return activePrefixLinear(items, scrollTop); }
+      prefix.push({ id: items[k].id, node: node, natural: node.offsetTop - scrollTop });
+    }
+    var follow = null;
+    if (boundary < items.length) {
+      var followNode = userNodeOf(items[boundary]);
+      if (!followNode) { return activePrefixLinear(items, scrollTop); }
+      follow = followNode.offsetTop - scrollTop;
     }
     return { items: prefix, follow: follow };
   }
@@ -470,6 +528,8 @@ export const stickyUserClient = `
     // 没有布局（面板隐藏 / 还没排布）就整帧放弃：否则会把一屏 0 高的卡"量"进缓存。
     if (!messagesEl.clientHeight) { return; }
     var scrollTop = messagesEl.scrollTop;
+    // 读阶段：先量滚动条宽度再算卡堆，避免在 mount / marginTop 写入之后再读几何触发强制重排。
+    alignToContent();
     var found = activePrefix(scrollTop);
     var placed = visible(layout(found));
     mount(placed);
@@ -482,7 +542,6 @@ export const stickyUserClient = `
     markSources(placed);
     if (host.hidden !== (placed.length === 0)) { host.hidden = placed.length === 0; }
     applyTimes();
-    alignToContent();
   }
 
   /** 一帧一次的 sync（「NS.dom.schedule」 不去重，流式 chunk 会让同帧排上多次）。 */

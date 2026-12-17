@@ -22,6 +22,7 @@ import type { SessionUpdateHandler, SessionUpdateListener } from '../../handlers
 import { log, logFilePath } from '../../utils/Logger';
 import { buildStamp, readPackageVersion } from '../../utils/BuildInfo';
 import { renderChatHtml, createNonce } from './html';
+import { resolveUiLanguage, translateUiText, type UiLanguage } from './uiLanguage';
 import { SafeMarkdown } from './markdown';
 import { MarkdownStreamCache, streamSourceOf, type MarkdownStreamFrame } from './MarkdownStream';
 // [CUSTOM- 回放里文件引用是一段文本（`[@名](file:///…)`），得先认出来。
@@ -187,6 +188,7 @@ const GLOBAL_UI_PREF_KEYS = [
   'defaultModelByAgent', 'defaultEffortByAgent', 'recentDirectoryLimit', 'historyDisplayLimit',
   'historyWidth',
   'markdownStyle',
+  'language',
   'shortcuts',
 ] as const;
 
@@ -526,6 +528,10 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
   // [CUSTOM- 会话恢复：上次退出时开着的会话（globalState 里的快照）+ 本次是否已经答复过。
   private openSessions: OpenSessionsSnapshot | null = null;
   private restoreDismissed = false;
+  // [CUSTOM- 点 Restore 后待后台加载的会话。不能拿 `openSessions` 判存：
+  // 目标会话一 `session-created` 就会 debounce 重写 `openSessions`（只含 live），
+  // 会把尚未加载的恢复项从快照里冲掉；这里单独保存队列直到恢复完成/用户关闭页签。
+  private restoreQueue: RecoverableSession[] = [];
   private snapshotTimer: ReturnType<typeof setTimeout> | null = null;
   /** 本生命周期里出现过会话吗 —— 只有出现过，才允许把快照写成空表（启动时的空态会把它抹掉）。 */
   private sawLiveSession = false;
@@ -1207,6 +1213,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
           ? snapshot.focused
           : sessions[0]?.sessionId;
         this.restoreDismissed = true;
+        this.restoreQueue = sessions.filter(s => s.sessionId !== target);
         log(`${LOG_PREFIX}: restoring the open-session snapshot (${sessions.length} tab(s), loading ${target ?? 'none'} now)`);
         if (target) {
           const entry = sessions.find(s => s.sessionId === target);
@@ -1217,16 +1224,16 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
             void this.openSnapshotSession(entry).then(
               ok => {
                 this.post({ type: 'restoreFinished', sessionId: target, ok, snapshot: true }, from);
-                this.restoreRemainingSnapshotSessions(sessions, target);
+                this.restoreRemainingSnapshotSessions();
               },
               () => {
                 this.post({ type: 'restoreFinished', sessionId: target, ok: false, snapshot: true }, from);
-                this.restoreRemainingSnapshotSessions(sessions, target);
+                this.restoreRemainingSnapshotSessions();
               },
             );
           } else {
             this.post({ type: 'restoreFinished', sessionId: target, ok: false, snapshot: true }, from);
-            this.restoreRemainingSnapshotSessions(sessions, target);
+            this.restoreRemainingSnapshotSessions();
           }
         } else {
           this.post({ type: 'restoreFinished', sessionId: '', ok: false, snapshot: true }, from);
@@ -1237,6 +1244,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         // 「开始新的」：用户不要这些 tab 了 —— 清掉快照，别再拿它问。
         this.restoreDismissed = true;
         this.openSessions = null;
+        this.restoreQueue = [];
         // 排队中的防抖写入可能在清空后再把旧快照写回来（New session 不建会话，没有后续
         // session-created 去覆盖它），先取消。
         if (this.snapshotTimer) { clearTimeout(this.snapshotTimer); this.snapshotTimer = null; }
@@ -1248,6 +1256,9 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         return;
       case 'forgetRestorable': {
         const sessionId = (msg as { sessionId?: unknown }).sessionId;
+        if (typeof sessionId === 'string') {
+          this.restoreQueue = this.restoreQueue.filter(s => s.sessionId !== sessionId);
+        }
         if (typeof sessionId === 'string' && this.openSessions) {
           this.openSessions = {
             ...this.openSessions,
@@ -5249,7 +5260,20 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       this.snapshotTimer = null;
       const live = this.liveSessionsInTabOrder();
       if (live.length === 0 && !this.sawLiveSession) { return; }
-      const snapshot: OpenSessionsSnapshot = { sessions: live, focused: this.focused.sessionId };
+      // [CUSTOM- 恢复中的待加载页签仍是"开着的"，合并进快照并按上次顺序排好；
+      // 否则目标会话的 session-created 一写快照就把其余恢复项冲掉了。
+      const liveIds = new Set(live.map(s => s.sessionId));
+      const pending = this.restoreQueue.filter(s => !liveIds.has(s.sessionId));
+      const byId = new Map<string, RecoverableSession>();
+      for (const s of live) { byId.set(s.sessionId, s); }
+      for (const s of pending) { byId.set(s.sessionId, s); }
+      const ordered: RecoverableSession[] = [];
+      for (const prev of this.openSessions?.sessions ?? []) {
+        const current = byId.get(prev.sessionId);
+        if (current) { ordered.push(current); byId.delete(prev.sessionId); }
+      }
+      for (const current of byId.values()) { ordered.push(current); }
+      const snapshot: OpenSessionsSnapshot = { sessions: ordered, focused: this.focused.sessionId };
       this.openSessions = snapshot;
       const write = this.globalState?.update(OPEN_SESSIONS_KEY, snapshot);
       if (write) { void Promise.resolve(write).catch(() => undefined); }
@@ -5295,6 +5319,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       return true;
     } catch (e) {
       log(`${LOG_PREFIX}: could not restore ${entry.sessionId}: ${(e as Error)?.message ?? String(e)}`);
+      this.restoreQueue = this.restoreQueue.filter(s => s.sessionId !== entry.sessionId);
       this.openSessions = {
         sessions: (this.openSessions?.sessions ?? []).filter(s => s.sessionId !== entry.sessionId),
         focused: this.openSessions?.focused ?? null,
@@ -5310,13 +5335,12 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
    * background (one at a time, without stealing focus). Each finished load registers its
    * session and `refreshSessions` replaces the local "not loaded yet" tab.
    */
-  private restoreRemainingSnapshotSessions(sessions: readonly RecoverableSession[], skipId: string | null): void {
-    const queue = sessions.filter(entry => entry.sessionId !== skipId);
-    if (queue.length === 0) { return; }
+  private restoreRemainingSnapshotSessions(): void {
+    if (this.restoreQueue.length === 0) { return; }
     void (async () => {
-      for (const entry of queue) {
+      while (this.restoreQueue.length > 0) {
+        const entry = this.restoreQueue.shift()!;
         if (this.sessionManager.getSession(entry.sessionId)) { continue; }
-        if (!this.openSessions?.sessions.some(s => s.sessionId === entry.sessionId)) { continue; }
         if (this.openingHistorySessions.has(entry.sessionId)) { continue; }
         await this.openSnapshotSession(entry, true);
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -5397,6 +5421,16 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
    * · `action.*` / `about.*` → 按钮与只读信息。
    * 新增一项设置 = 这里加一行 + `handleSetSetting` 加一个 case。
    */
+  /** [CUSTOM- 设置面板与设置项的语言（默认英文；`UiPrefs.language` 可切到中文）。 */
+  private uiLanguage(): UiLanguage {
+    return resolveUiLanguage((this.uiPrefs ?? DEFAULT_UI_PREFS).language);
+  }
+
+  /** 需要按语言分支的文案（动态拼接/带参数的设置项；静态文案由客户端共享词典翻译）。 */
+  private uiText(en: string, zh: string): string {
+    return this.uiLanguage() === 'zh' ? zh : en;
+  }
+
   private settingsItems(): SettingItem[] {
     const config = vscode.workspace.getConfiguration('vac');
     const prefs = this.uiPrefs ?? DEFAULT_UI_PREFS;
@@ -5418,7 +5452,20 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       ? ['thought', 'tool']
       : sanitizeAutoExpandKinds(prefs.autoExpandKinds);
     const logPath = logFilePath();
-    return [
+    return this.localizeSettingItems([
+      {
+        key: 'panel.language', group: 'general', type: 'select', scope: 'panel',
+        label: this.uiText('Language', '语言'),
+        description: this.uiText(
+          'Language for the VAC settings panel and setting labels.',
+          'VAC 设置面板与设置项文案的语言。',
+        ),
+        value: this.uiLanguage(),
+        options: [
+          { value: 'en', label: 'English' },
+          { value: 'zh', label: '中文' },
+        ],
+      },
       {
         key: 'vac.autoConnectOnOpen', group: 'general', type: 'boolean',
         label: 'Connect automatically',
@@ -5595,7 +5642,9 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       {
         key: 'panel.recentDirectoryLimit', group: 'appearance', type: 'number', scope: 'panel',
         label: 'Recently used directories',
-        description: `How many recent directories the picker offers (${ChatPanelHost.RECENT_DIRECTORIES_MIN}–${ChatPanelHost.RECENT_DIRECTORIES_MAX}; 0 hides the group).`,
+        description: this.uiLanguage() === 'zh'
+          ? `选择器最多列出多少条最近目录（${ChatPanelHost.RECENT_DIRECTORIES_MIN}–${ChatPanelHost.RECENT_DIRECTORIES_MAX}；0 表示隐藏该分组）。`
+          : `How many recent directories the picker offers (${ChatPanelHost.RECENT_DIRECTORIES_MIN}–${ChatPanelHost.RECENT_DIRECTORIES_MAX}; 0 hides the group).`,
         value: ChatPanelHost.clampRecentDirectories(prefs.recentDirectoryLimit),
         min: ChatPanelHost.RECENT_DIRECTORIES_MIN,
         max: ChatPanelHost.RECENT_DIRECTORIES_MAX,
@@ -5603,7 +5652,9 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       {
         key: 'panel.historyDisplayLimit', group: 'appearance', type: 'number', scope: 'panel',
         label: 'Sessions in history list',
-        description: `How many sessions the history drawer shows after filtering (0–${ChatPanelHost.HISTORY_DISPLAY_LIMIT_MAX}; 0 shows all).`,
+        description: this.uiLanguage() === 'zh'
+          ? `历史抽屉筛选后最多显示多少条会话（0–${ChatPanelHost.HISTORY_DISPLAY_LIMIT_MAX}；0 表示全部显示）。`
+          : `How many sessions the history drawer shows after filtering (0–${ChatPanelHost.HISTORY_DISPLAY_LIMIT_MAX}; 0 shows all).`,
         value: ChatPanelHost.clampHistoryDisplayLimit(prefs.historyDisplayLimit),
         min: 0,
         max: ChatPanelHost.HISTORY_DISPLAY_LIMIT_MAX,
@@ -5612,7 +5663,9 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       {
         key: 'panel.historyWidth', group: 'appearance', type: 'number', scope: 'panel',
         label: 'History list width (px)',
-        description: `Width of the history drawer (${ChatPanelHost.HISTORY_WIDTH_MIN}–${ChatPanelHost.HISTORY_WIDTH_MAX}); it shrinks to fit a narrower panel.`,
+        description: this.uiLanguage() === 'zh'
+          ? `历史抽屉宽度（${ChatPanelHost.HISTORY_WIDTH_MIN}–${ChatPanelHost.HISTORY_WIDTH_MAX}）；面板较窄时会自动收缩。`
+          : `Width of the history drawer (${ChatPanelHost.HISTORY_WIDTH_MIN}–${ChatPanelHost.HISTORY_WIDTH_MAX}); it shrinks to fit a narrower panel.`,
         value: ChatPanelHost.clampHistoryWidth(prefs.historyWidth),
         min: ChatPanelHost.HISTORY_WIDTH_MIN,
         max: ChatPanelHost.HISTORY_WIDTH_MAX,
@@ -5626,6 +5679,15 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         ...this.configScope('vac.logTraffic', 'ide'),
       },
       {
+        key: 'vac.customModels', group: 'advanced', type: 'models',
+        label: 'Agent default models',
+        description: "Extra models for the agent's own routing (\"Agent default\"), injected as extra model choices (per agent support). Requests use the agent tool's own configured base URL (not Model providers). Stored in the cross-IDE global config unless overridden here.",
+        value: customModels,
+        modelBaseline: modelListBaseline(customSource.effective, customSource.writeTarget, customValue),
+        ...(this.modelListSync ? { modelSync: this.modelListSync } : {}),
+        ...this.configScope('vac.customModels', 'global', customSource),
+      },
+      {
         key: 'vac.modelProviders', group: 'advanced', type: 'providers',
         label: 'Model providers',
         description: 'Providers grouped by API key and base URL; each carries its own models. Stored in the cross-IDE global config (~/.vac/config.json) — keys are never written to settings.json. A session picks its provider when it is created: Claude takes "anthropic" providers, Codex takes "openai" (Responses API) ones.',
@@ -5634,15 +5696,6 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         ...(this.providerSync ? { providerSync: this.providerSync } : {}),
         providerKeyStatus: keyStatus,
         ...this.configScope('vac.modelProviders', 'global', providerSource),
-      },
-      {
-        key: 'vac.customModels', group: 'advanced', type: 'models',
-        label: 'Agent default models',
-        description: "Extra models for the agent's own routing (\"Agent default\"), injected as extra model choices (per agent support). Stored in the cross-IDE global config unless overridden here.",
-        value: customModels,
-        modelBaseline: modelListBaseline(customSource.effective, customSource.writeTarget, customValue),
-        ...(this.modelListSync ? { modelSync: this.modelListSync } : {}),
-        ...this.configScope('vac.customModels', 'global', customSource),
       },
       {
         key: 'vac.agents', group: 'advanced', type: 'json',
@@ -5681,7 +5734,32 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       { key: 'about.version', group: 'advanced', type: 'info', label: 'Version', value: readPackageVersion() || '—' },
       { key: 'about.author', group: 'advanced', type: 'info', label: 'Author', value: '@zouv' },
       { key: 'about.agent', group: 'advanced', type: 'info', label: 'Agent', value: this.panelAgent() ?? '—' },
-    ];
+    ]);
+  }
+
+  /** [CUSTOM- 把静态设置项文案按当前界面语言翻成中文；默认英文原样返回。 */
+  private localizeSettingItems(items: SettingItem[]): SettingItem[] {
+    const language = this.uiLanguage();
+    if (language !== 'zh') { return items; }
+    return items.map(item => {
+      const next: SettingItem = { ...item };
+      next.label = translateUiText(language, item.label);
+      if (item.description !== undefined) {
+        next.description = translateUiText(language, item.description);
+      }
+      if (item.warning !== undefined) { next.warning = translateUiText(language, item.warning); }
+      if (item.actionLabel !== undefined) {
+        next.actionLabel = translateUiText(language, item.actionLabel);
+      }
+      if (item.confirm !== undefined) { next.confirm = translateUiText(language, item.confirm); }
+      if (item.options) {
+        next.options = item.options.map(option => ({
+          value: option.value,
+          label: translateUiText(language, option.label),
+        }));
+      }
+      return next;
+    });
   }
 
   /** [CUSTOM- 设置面板每行的作用域：默认层 + 当前生效层/各层取值。 */
@@ -5830,33 +5908,43 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
       const modelKey = `panel.defaultModel.${agent}`;
       const modelValue = prefs.defaultModelByAgent?.[agent] ?? '';
       const modelChoices = this.agentChoicesFor(agent, 'model');
+      const modelLabel = this.uiText(`${agent} default model`, `${agent} 默认模型`);
+      const modelHint = this.uiText(
+        'Empty = the agent default. Enter a model id.',
+        '留空 = 使用 Agent 自身默认值。输入模型 ID。',
+      );
       rows.push(modelChoices
         ? {
           key: modelKey, group: 'chat', type: 'select', indent: true,
-          label: `${agent} default model`,
+          label: modelLabel,
           value: modelValue,
           options: modelChoices,
         }
         : {
           key: modelKey, group: 'chat', type: 'text', indent: true,
-          label: `${agent} default model`,
-          description: 'Empty = the agent default. Enter a model id.',
+          label: modelLabel,
+          description: modelHint,
           value: modelValue,
         });
       const effortKey = `panel.defaultEffort.${agent}`;
       const effortValue = prefs.defaultEffortByAgent?.[agent] ?? '';
       const effortChoices = this.agentChoicesFor(agent, 'thought_level');
+      const effortLabel = this.uiText(`${agent} default effort`, `${agent} 默认推理强度`);
+      const effortHint = this.uiText(
+        'Empty = the agent default. Enter an effort id.',
+        '留空 = 使用 Agent 自身默认值。输入推理强度 ID。',
+      );
       rows.push(effortChoices
         ? {
           key: effortKey, group: 'chat', type: 'select', indent: true,
-          label: `${agent} default effort`,
+          label: effortLabel,
           value: effortValue,
           options: effortChoices,
         }
         : {
           key: effortKey, group: 'chat', type: 'text', indent: true,
-          label: `${agent} default effort`,
-          description: 'Empty = the agent default. Enter an effort id.',
+          label: effortLabel,
+          description: effortHint,
           value: effortValue,
         });
     }
@@ -5910,7 +5998,7 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
 
   private postSettings(): void {
     if (this.attachedCount === 0) { return; }
-    this.post({ type: 'settings', items: this.settingsItems() });
+    this.post({ type: 'settings', items: this.settingsItems(), language: this.uiLanguage() });
   }
 
   private postCustomModels(): void {
@@ -6072,9 +6160,16 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
     const result = applyShortcutSetting(this.projectUiPrefs('main').shortcuts, action, value);
     this.shortcutWarnings.clear();
     if (!result.ok) {
+      const usedLabel = result.reason === 'duplicate' ? SHORTCUT_ACTION_LABELS[result.conflictAction] : '';
       this.shortcutWarnings.set(action, result.reason === 'duplicate'
-        ? `"${result.binding}" is already used by "${SHORTCUT_ACTION_LABELS[result.conflictAction]}". Choose another shortcut.`
-        : 'Use at least one modifier: Ctrl, Alt or Meta (Shift may be combined), plus a letter, digit, arrow, Home, End, PageUp or PageDown key.');
+        ? this.uiText(
+          `"${result.binding}" is already used by "${usedLabel}". Choose another shortcut.`,
+          `“${result.binding}”已被“${usedLabel}”使用。请选择其他快捷键。`,
+        )
+        : this.uiText(
+          'Use at least one modifier: Ctrl, Alt or Meta (Shift may be combined), plus a letter, digit, arrow, Home, End, PageUp or PageDown key.',
+          '至少使用一个修饰键：Ctrl、Alt 或 Meta（可同时加 Shift），再加字母、数字、方向键、Home、End、PageUp 或 PageDown。',
+        ));
       return;
     }
     this.patchUiPrefs({ shortcuts: result.shortcuts });
@@ -6160,6 +6255,9 @@ export class ChatPanelHost implements IChatPanel, PermissionPresenter, Elicitati
         break;
       case 'panel.markdownStyle':
         this.patchUiPrefs({ markdownStyle: resolveMarkdownStyle(value) });
+        break;
+      case 'panel.language':
+        this.patchUiPrefs({ language: value === 'zh' ? 'zh' : 'en' });
         break;
       case 'vac.customModels': {
         // [CUSTOM- 旧调用口（测试 / 兼容）：同样进串行队列，避免与 setModelList 交错。

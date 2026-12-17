@@ -4171,10 +4171,44 @@ suite('chat panel: ui prefs merge ()', () => {
     return message?.items ?? [];
   }
 
+  test('language defaults to English, persists globally, and reorders advanced model rows', async () => {
+    const memento = new FakeMemento();
+    const harness = makeHarness('s-1', 'Claude Code', undefined, new StubPrefs(), {}, memento);
+    const initial = await settingsItems(harness);
+    const languageRow = initial.find(entry => entry.key === 'panel.language');
+    assert.ok(languageRow, 'the language selector is exposed');
+    assert.strictEqual(languageRow?.group, 'general');
+    assert.strictEqual(languageRow?.value, 'en', 'English is the default');
+    assert.deepStrictEqual(languageRow?.options, [
+      { value: 'en', label: 'English' }, { value: 'zh', label: '中文' },
+    ]);
+
+    const customIndex = initial.findIndex(entry => entry.key === 'vac.customModels');
+    const providerIndex = initial.findIndex(entry => entry.key === 'vac.modelProviders');
+    assert.ok(customIndex >= 0 && providerIndex >= 0);
+    assert.ok(customIndex < providerIndex, 'Agent default models sits above Model providers');
+    assert.match(String(initial[customIndex].description), /base URL/,
+      'the description says requests use the agent tool\'s own configured base URL');
+
+    harness.surface.sent.length = 0;
+    harness.host.onMessage({ type: 'setSetting', key: 'panel.language', value: 'zh' });
+    await waitForPrefs(harness);
+    assert.strictEqual(prefsOf(harness).language, 'zh');
+    assert.strictEqual(
+      (memento.get<Record<string, unknown>>('vac.outlinePrefs.v1'))?.language,
+      'zh',
+      'the language lives with the other global UI prefs',
+    );
+    const zh = await settingsItems(harness);
+    assert.strictEqual(zh.find(entry => entry.key === 'panel.language')?.value, 'zh');
+    assert.strictEqual(zh.find(entry => entry.key === 'vac.customModels')?.label, 'Agent 默认模型');
+    assert.strictEqual(zh.find(entry => entry.key === 'vac.autoConnectOnOpen')?.label, '自动连接');
+    assert.match(String(zh.find(entry => entry.key === 'vac.customModels')?.description), /Base URL/);
+  });
+
   test('a tab-order write keeps the outline prefs, and vice versa', async () => {
     const harness = makeHarness('s-1');
     harness.surface.sent.length = 0;
-
     harness.host.onMessage({ type: 'setUiPref', outlineMode: 'sidebar', outlineWidth: 320 });
     harness.host.onMessage({ type: 'setUiPref', tabOrder: ['b', 'a'] });
     await waitForPrefs(harness);
@@ -6594,7 +6628,14 @@ suite('chat panel: session restore ()', () => {
       override async openExistingSession(
         _agentName: string, sessionId: string, opts: { cwd?: string; title?: string; focus?: boolean } = {},
       ): Promise<'live' | 'load' | 'resume'> {
-        this.opened.push({ sessionId, focus: opts.focus !== false });
+        const focus = opts.focus !== false;
+        this.opened.push({ sessionId, focus });
+        if (focus) {
+          // Loading the focused tab triggers session-created → saveOpenSessions, which
+          // rewrites the snapshot without the not-yet-loaded entries after the debounce.
+          this.emit('session-created', sessionId, _agentName, 'load');
+          await new Promise(resolve => setTimeout(resolve, 350));
+        }
         return 'load';
       }
     }

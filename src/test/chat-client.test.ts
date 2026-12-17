@@ -5849,6 +5849,31 @@ suite('chat client logic: image chip and pinned question (stub DOM)', () => {
     assert.strictEqual(back.open, false, '切回 s-1 仍然是折的');
   });
 
+  // [CUSTOM- 置顶卡每帧重排：旧版 activePrefix 从第一条用户消息一路读 offsetTop 到视口顶部，
+  // 长会话（上百条提问）里每个滚动帧 O(N) 次布局读，快速滚轮跟着掉帧。现在二分找边界。
+  test('长会话滚动只读对数级的用户记录位置，不扫全表', () => {
+    const questions: Array<{ id: string; top: number; height: number }> = [];
+    for (let i = 0; i < 120; i++) {
+      questions.push({ id: 'u' + i, top: i * 100 + 8, height: 40 });
+    }
+    const { host, scrollTo, nodes } = stickySetup(questions);
+    let reads = 0;
+    for (const q of questions) {
+      const node = nodes[q.id];
+      const top = node.offsetTop;
+      Object.defineProperty(node, 'offsetTop', {
+        configurable: true,
+        get() { reads++; return top; },
+      });
+    }
+
+    scrollTo(8050);   // u80 (8008) 已越过视口顶，u81 (8108) 还在下面
+    assert.ok(reads > 0, '至少要读边界附近的位置');
+    assert.ok(reads <= 40, `120 条提问的一帧滚动应只读 O(log N) 个 offsetTop，实际 ${reads} 次`);
+    assert.strictEqual(cardsOf(host).length, 1);
+    assert.strictEqual(cardOf(host, 'u80')?.getAttribute('data-sticky-id'), 'u80');
+  });
+
   // 没排布的帧（面板隐藏）什么都不做：否则会把一屏 0 高的卡"量"进缓存，之后所有位置都是错的。
   test('nothing is placed while the panel has no layout', () => {
     const { host, messages, scrollTo } = stickySetup([{ id: 'u1', top: 8, height: 40 }]);
@@ -8334,9 +8359,10 @@ suite('scroll: 内层滚动卡片的焦点门控与自动追尾 ()', () => {
     docListeners: Record<string, Array<(event: any) => void>>;
     observers: Array<(records: any[]) => void>;
     win: Record<string, any>;
+    flushFrames(): void;
   }
 
-  function mountPanel(opts: { live?: boolean; ui?: Record<string, unknown> } = {}): Panel {
+  function mountPanel(opts: { live?: boolean; ui?: Record<string, unknown>; defer?: boolean } = {}): Panel {
     const NS: Record<string, any> = {};
     const docListeners: Record<string, Array<(event: any) => void>> = {};
     const observers: Array<(records: any[]) => void> = [];
@@ -8379,10 +8405,18 @@ suite('scroll: 内层滚动卡片的焦点门控与自动追尾 ()', () => {
       contains: (node: any) => body.contains(node),
     };
     new Function('window', 'document', scrollClient)(win, doc);
-    NS.dom = { schedule: (fn: () => void) => { fn(); } };
+    const frames: Array<() => void> = [];
+    NS.dom = {
+      schedule: opts.defer
+        ? (fn: () => void) => { frames.push(fn); }
+        : (fn: () => void) => { fn(); },
+    };
     NS.boot = { recallUi: () => opts.ui || {}, persistUi: () => {} };
     NS.scroll.init(messages, { hidden: true, addEventListener: () => {} });
-    return { NS, messages, card, inner, docListeners, observers, win };
+    return {
+      NS, messages, card, inner, docListeners, observers, win,
+      flushFrames() { for (const fn of frames.splice(0)) { fn(); } },
+    };
   }
 
   function fireDoc(
@@ -8502,6 +8536,26 @@ suite('scroll: 内层滚动卡片的焦点门控与自动追尾 ()', () => {
     const event = wheel(docListeners, pre, 100);
     assert.strictEqual(event.defaultPrevented, true, '不能依赖横向容器的原生滚动链');
     assert.strictEqual(messages.scrollTop, 100);
+  });
+
+  test('未聚焦卡片的滚轮不读内层几何；同一帧的多个 wheel 合并成一次写入', () => {
+    const p = mountPanel({ defer: true });
+    const styled: StubNode[] = [];
+    const original = p.win.getComputedStyle;
+    p.win.getComputedStyle = (node: StubNode) => {
+      if (node === p.inner) { styled.push(node); }
+      return original(node);
+    };
+
+    const first = wheel(p.docListeners, p.inner, 40);
+    const second = wheel(p.docListeners, p.inner, 60);
+    assert.strictEqual(first.defaultPrevented, true);
+    assert.strictEqual(second.defaultPrevented, true);
+    assert.strictEqual(styled.length, 0, '未聚焦不滚内层 ⇒ 不查 nearestVertScroller / isVertScrollable 的布局');
+    assert.strictEqual(p.messages.scrollTop, 0, '帧内只累加，不在每个 wheel 事件里写 scrollTop');
+
+    p.flushFrames();
+    assert.strictEqual(p.messages.scrollTop, 100, '一帧内所有滚轮量一次落地');
   });
 
   test('INNER_SCROLL_SELECTOR 里的元素只有横向滚动条 ⇒ 纵向滚轮仍滚面板', () => {

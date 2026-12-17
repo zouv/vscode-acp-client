@@ -131,6 +131,32 @@ markdown 往返，`markdown-apply` 长任务与 `hydrate` 变慢即来自这里�
 - 回归：`chat-client.test.ts` 的 thought markdown round-trip / markdown asks / details pane 套件；工具卡与思考
   的既有展开、自动展开、流式更新用例保持通过。
 
+## 长会话快速滚轮卡顿（2026-12-17）
+
+用户报长会话快速滚轮时跟不上鼠标、渲染卡顿后更明显。旧滚动热路径里有四处每事件/每帧的
+强制布局与 O(N) 扫描：
+
+- **滚轮事件里的内层几何查询**：`scroll.ts` 的捕获 `wheel` 处理器原先对未聚焦卡片也调用
+  `nearestVertScroller`（逐祖先 `matches` + `getComputedStyle` + `scrollHeight/clientHeight`），
+  快速滚轮每个事件触发一次同步布局。未聚焦卡片本来只滚面板，现在跳过该查询，只在聚焦卡片时查。
+- **滚轮写入合帧**：面板滚轮量累加到 `pendingWheelY`，每个 `dom.schedule` 帧只经
+  `flushWheelScroll` 写一次 `scrollTop` 并回读夹紧值（`queuePanelWheel`）；`toBottom` /
+  `jumpTo*` / `restore` 会 `cancelPendingWheel`，`follow` / `reassert` / `remember` 在程序写入前
+  先冲刷待决滚轮量，避免新位置被旧滚轮量盖过。
+- **`scroll` 事件不再同步重算**：`onScroll` 统一 `scheduleRecompute()`（每帧一次，桩环境无
+  `NS.dom.schedule` 时仍同步回退）；`remember` 会先补算 pending 的 `recompute`，确保切会话前
+  `pinned` 不是过期值。
+- **置顶消息的 O(N) 前缀扫描**：`stickyUser.activePrefix` 原先从第一条用户消息读到视口顶部，
+  每条滚轮帧对上百条用户消息各读一次 `offsetTop`。现在按 `offsetTop` 单调性二分找前缀边界与
+  可见后缀（判据：卡片可见 ⇔ `natural[i+1] > CARD_GAP - KEEP_MARGIN`，与卡高无关），只构造
+  边界附近的一两条；关键节点缺失时回退旧线性实现。`alignToContent` 移到 `sync()` 的读阶段，
+  避免 `mount` / `marginTop` 写入后再读 `offsetWidth/clientWidth` 触发强制重排。
+- **滚动帧回调去重**：`rail.ts` 的 scroll 监听与 `outline.ts` 的 `onScroll` 增加帧内
+  `tickQueued` / `scrollQueued` 守卫，同一帧多个 scroll 事件不再重复排同一份工作。
+
+回归：`chat-client.test.ts` 的“未聚焦卡片的滚轮不读内层几何；同一帧的多个 wheel 合并成一次写入”
+与“长会话滚动只读对数级的用户记录位置，不扫全表”。
+
 ## 回归入口与验收边界
 
 - `MarkdownStream.spec.ts`：逐字符对照完整渲染（列表、围栏、表格、引用、HTML、CRLF 等，按增量帧在接收端拼接），长稳定前缀仅 lex 短尾块，只发新块、generation 失配回全量，替换/引用定义回退与 LRU 释放。

@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { domClient } from './dom';
+import { i18nClient } from './i18n';
 import { settingsPanelClient } from './settingsPanel';
 
 class StubText {
@@ -180,6 +181,7 @@ function makePanel(value: any[], overrides: Record<string, unknown> = {}) {
   };
 
   new Function('window', 'document', domClient)(win, doc);
+  new Function('window', 'document', i18nClient)(win, doc);
   new Function('window', 'document', settingsPanelClient)(win, doc);
   const NS = win.__vac;
   const posted: any[] = [];
@@ -608,6 +610,7 @@ function makeProviderPanel(value: any[], overrides: Record<string, unknown> = {}
     addEventListener() {},
   };
   new Function('window', 'document', domClient)(win, doc);
+  new Function('window', 'document', i18nClient)(win, doc);
   new Function('window', 'document', settingsPanelClient)(win, doc);
   const NS = win.__vac;
   const posted: any[] = [];
@@ -774,5 +777,40 @@ describe('settings panel: model providers editor', () => {
     expect(links().map(button => button.textContent)).toEqual(['Reload', 'Overwrite']);
     links()[0].dispatch('click', {});
     expect(panel.elements.settingsSubBody.querySelector('.settings-provider-name')!.value).toBe('Acme');
+  });
+});
+
+describe('settings panel: language', () => {
+  it('renders English by default and switches fixed + host strings to Chinese', () => {
+    const panel = makePanel([]);
+    panel.NS.settingsPanel.setItems([
+      {
+        key: 'panel.language', group: 'general', label: 'Language',
+        description: 'Language for the VAC settings panel and setting labels.',
+        type: 'select', value: 'zh',
+        options: [{ value: 'en', label: 'English' }, { value: 'zh', label: '中文' }],
+      },
+      {
+        key: 'vac.customModels', group: 'advanced', label: 'Agent default models',
+        type: 'models', value: [], description: 'Requests use the agent tool\'s own configured base URL.',
+      },
+    ], 'zh');
+    const tabs = panel.elements.settingsNav.querySelectorAll('.settings-tab');
+    expect(tabs.map(tab => tab.textContent)).toEqual(['通用', '高级']);
+    expect(panel.elements.settingsBody.textContent).toContain('Agent 默认模型');
+    expect(panel.elements.settingsBody.querySelector('.settings-action')!.textContent).toBe('编辑…');
+
+    panel.NS.settingsPanel.setItems([
+      {
+        key: 'panel.language', group: 'general', label: 'Language', type: 'select', value: 'en',
+        options: [{ value: 'en', label: 'English' }, { value: 'zh', label: '中文' }],
+      },
+      {
+        key: 'vac.customModels', group: 'advanced', label: 'Agent default models',
+        type: 'models', value: [],
+      },
+    ], 'en');
+    expect(panel.elements.settingsBody.textContent).toContain('Agent default models');
+    expect(panel.elements.settingsBody.querySelector('.settings-action')!.textContent).toBe('Edit…');
   });
 });

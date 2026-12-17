@@ -7,17 +7,17 @@
 ## 状态快照
 
 - **最近更新**：2026-12-17
-- **整体状态**：**v1.23.2 已发布**（2026-12-17；扩展 ID `zouv.vscode-agent-client`，GitHub Release `v1.23.2`）。本版修复长会话卡顿、子代理 pending 权限、Agent map 面板、Restore 后台加载、Codex 模型目录元数据；待真机验收。
+- **整体状态**：**v1.23.3 已发布**（2026-12-17；扩展 ID `zouv.vscode-agent-client`，GitHub Release `v1.23.3`）。本版修复 Restore 后台加载与长会话快速滚轮卡顿；新增侧边栏默认布局、设置面板中英文切换、Agent default models / Model providers 顺序与说明；待真机验收。
 - **当前分支（必填）**：`main`。
-- **最后验证状态**（2026-12-17）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（494 / 52 文件）、`npm test` ✅（真实宿主 **910 passing**）、`sh check-docs.sh` ✅；真机验收待做。
+- **最后验证状态**（2026-12-17）：`npm run lint` ✅、`npm run typecheck` ✅、`npm run test:unit` ✅（495 / 52 文件）、`npm test` ✅（真实宿主 **913 passing**）、`sh check-docs.sh` ✅；真机验收待做。
 
 ## 当前任务（In Progress）
 
-- **2026-12-16 超长内容遮挡操作按钮排查 + 输入栏底栏排版（已随 1.22.3 发布，待真机验收）**：
-  - 权限抽屉 `.perm-drawer-card` 加 `flex:1 1 auto; min-height:0`、`.perm-head` 限高内滚动、操作区贴底；确认浮层 `.popover` 限高可滚、按钮固定可见；其余容器已核对。
-  - 输入栏底栏排版（2026-12-16）：`body.ts` 把 `+ /` 与上下文圆环+发送分别包进 `.composer-leading` / `.composer-tail`；`styles.ts` 统一 26px 控件规格/边框/圆角，`Sub Agent` 默认显示 `Main`；`agentMap.ts` 徽标改为图标+总数 pill。
-  - 输入栏底栏单行自适应 + Agents 徽标修复 + 子代理运行态（2026-12-16，已随 1.23.0 发布）：`.config-pickers` 改 `nowrap` 且 `.picker`/`.agent-map-btn` 可收缩省略；`agentMap.ts` 徽标点击 `stopPropagation`；`AgentMapStore.runningCount` 计入 `isSessionRunning`，`pushAgentMap` 后 `refreshSessions()`，`SessionSummary.subagentsRunning` 驱动标签 tooltip（`N sub-agent(s) running`）。测试：`chat-client.test.ts` label 点击 + tooltip；`chat-panel.test.ts` 子代理运行/requires_action→idle 摘要回归；`AgentMapStore.spec.ts` runningCount。预览 `#composerbarprobe` 宽/窄档均 `rows:1`、`overflow:false`。
-  - 真机：长命令触发权限请求确认按钮可见可点；长标题会话点删除确认按钮可见；窄面板底栏保持单行、长标签省略且悬停 title 完整；点 Agents 徽标（图标/文字）可打开面板。
+- **2026-12-17 Restore 后台加载仍不生效修复（已实现，待验证）**：用 `restoreQueue` 替代 `openSessions` 判断待恢复项，`saveOpenSessions` 合并队列保留未加载项；测试 `chat-panel.test.ts` 更新模拟快照重写。
+- **2026-12-17 长会话快速滚轮卡顿优化（已实现，待验证）**：`scroll.ts` 去掉未聚焦滚轮的内层几何查询、面板滚轮按帧合并、`scroll` 重算改 rAF；`stickyUser.activePrefix` 改二分并调整读写阶段；rail/outline scroll 帧内去重；回归见 `chat-client.test.ts`。
+- **2026-12-17 侧边栏默认布局 / 设置中英文切换 / Models 顺序（已实现，待验证）**：Dashboard/Agents `visibility: collapsed`、Chat `visible`；General 新增 Language（en 默认 / zh），共享词典 `src/ui/chat/uiLanguage.ts` + `client/i18n.ts`，设置面板/设置项/子编辑器即时切换并持久化 UI 偏好（当前覆盖设置面板）；Agent default models 移到 Model providers 上方并注明请求使用 Agent 工具自身配置的 Base URL。测试：`settingsPanel.spec.ts` 中文渲染、`chat-panel.test.ts` 语言持久化/顺序/说明。
+
+- **2026-12-16 超长内容遮挡操作按钮 + 输入栏底栏（已随 1.22.3 / 1.23.0 发布，待真机验收）**：权限抽屉/确认浮层限高滚动、操作区贴底可见；底栏 `+ /` 与圆环+发送分组、26px 控件规格、选择器单行省略；Agents 徽标点击与运行态计入会话忙碌。真机：长命令/长标题的确认按钮可见可点；窄面板底栏单行、长标签省略且 title 完整；点 Agents 徽标可打开面板。
 
 - **2026-12-15 切会话滚动 / Alt+I / 子代理模型（实现与自动验证完成，待真机验收）**：
   - ① 切到长会话时 markdown 回填撑高导致滚动停在旧底部（本轮用户消息）：`scroll.ts` 新增 `pendingBottom` 跨 `afterMarkdownSlice` 重贴底/重对齐，`remember` 不记夹断值，`boot.applyFocus` 同会话 settle 中不 `remember`。
